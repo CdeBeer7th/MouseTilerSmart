@@ -3,16 +3,19 @@
     "KPlugin": {
         "Authors": [
             {
-                "Name": "rxappdev"
+                "Name": "rxappdev (original Mouse Tiler)"
+            },
+            {
+                "Name": "CdeBeer7th (Smart edition)"
             }
         ],
-        "Name": "Mouse Tiler",
-        "Description": "Tile your windows with minimal effort",
+        "Name": "Mouse Tiler Smart",
+        "Description": "Hold a window to snap it: a motion-aware tiling popup, span overlay, snap assist and linked resizing",
         "Icon": "preferences-desktop-virtual",
-        "Id": "mousetiler",
-        "Version": "7.0.1",
+        "Id": "mousetiler-smart",
+        "Version": "1.0.0",
         "License": "GPLv3",
-        "Website": "https://github.com/rxappdev/MouseTiler"
+        "Website": "https://github.com/CdeBeer7th/MouseTilerSmart"
     },
     "X-Plasma-API": "declarativescript",
     "X-Plasma-MainScript": "ui/main.qml",

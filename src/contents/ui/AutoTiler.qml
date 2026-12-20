@@ -261,7 +261,7 @@ QtObject {
     }
 
     function getIdForCurrentScreenDesktopAndActivity() {
-        return getMappingForCurrentScreenDesktopAndActivity().id;
+        return getMappingForCurrentScreenDesktopAndActivity()?.id;
     }
 
     function isCurrentScreenDesktopAndActivityAutoTiledByDefault() {
@@ -321,6 +321,12 @@ QtObject {
                 }
             }
         }
+        if (layoutMapping.some((mapping) => mapping.all)) {
+            popupGridAllLayouts = [...popupGridAllLayouts];
+        }
+        if (layoutMapping.some((mapping) => !mapping.all)) {
+            popupGridLayouts = [...popupGridLayouts];
+        }
         logAutoTiler('updateAutoTilersInPopupTiler 3');
     }
 
@@ -337,7 +343,7 @@ QtObject {
 
     function shouldShowAutoTileScroll() {
         let currentMapping = getMappingForCurrentScreenDesktopAndActivity();
-        if (currentMapping.autoTilerIndex == -1) return {left: false, right: false};
+        if (!currentMapping || currentMapping.autoTilerIndex == -1) return {left: false, right: false};
         if (currentMapping.windows.length < 2) return {left: false, right: false};
         if (currentMapping.isCarousel) return {left: true, right: true};
         if (currentMapping.windows.length > autoLayouts[currentMapping.autoTilerIndex].length) {

@@ -2,306 +2,241 @@ import QtQuick
 import org.kde.kwin
 import org.kde.plasma.core as PlasmaCore
 import org.kde.kirigami as Kirigami
-import org.kde.plasma.components as PlasmaComponents
 
-// Window {
+// Snap assist: after a window is snapped, a small picker appears in the space that is left
+// and offers the other windows for a few seconds. It only covers its own card, so everything
+// around it stays usable, and it goes away by itself.
 PlasmaCore.Dialog {
     id: windowSuggestions
 
     property var activeScreen: null
-    property var currentDesktop: null
-    property var currentActivity: null
-    property bool isDefault: true
-    property int layoutIndex: 0
-    property int tileIndex: 0
-
-    property var clientArea: ({width: 1, height: 1, x: 0, y: 0})
-    property var tilePadding: 2
-    property list<var> convertedOverlay: ([])
-
-    property int skipIndex: -1
-    property int activeIndex: -1
+    property var snappedWindow: null
+    // Remaining free areas: {x, y, width, height, slot}. slot is the KWin quick tile to use, or ''
+    property var targets: ([])
+    property list<var> validWindows: ([])
+    property bool placing: false
 
     property int suggestionsVisibility: 0
-    property bool suggestionsInsideTile: true
     property bool excludeOtherScreens: true
     property bool excludeOtherDesktops: true
     property bool excludeOtherActivities: true
     property bool excludeAutoTiled: true
     property bool excludeMinimized: true
+    property int duration: 5000
 
-    property int sortMode: 2
-    property int colCount: 1
-    property int rowCount: 1
-    property int cellWidth: 0
-    property int previewHeight: 0
-    property real cellRatio: 0
-    property int cellHeight: 0
-    property int cellBottomMargin: 0
-    property int textSize: 14
-    property int totalWidth: 0
-    property int totalHeight: 0
+    property int elapsed: 0
+    property bool hovered: false
+    property bool pointerMoved: false
+    property var pointerStart: Qt.point(0, 0)
 
-    property int offsetX: 0
-    property int offsetY: 0
+    readonly property int shadowMargin: 28
+    readonly property int padding: 12
+    readonly property int headerHeight: 30
+    readonly property int cellWidth: 188
+    readonly property int cellHeight: 142
+    readonly property var target: targets.length > 0 ? targets[0] : ({x: 0, y: 0, width: 1, height: 1, slot: ''})
+    readonly property int columns: Math.max(1, Math.min(validWindows.length, 3, Math.floor((target.width - padding * 2 - 24) / cellWidth)))
+    readonly property int rows: Math.max(1, Math.min(Math.ceil(validWindows.length / columns), 2, Math.floor((target.height - headerHeight - padding * 2 - 24) / cellHeight)))
+    readonly property int cardWidth: columns * cellWidth + padding * 2
+    readonly property int cardHeight: rows * cellHeight + headerHeight + padding * 2
 
-    property int gridSpacing: 20
-
-    property list<var> validWindows: ([])
-
-    width: clientArea.width
-    height: clientArea.height
-    x: clientArea.x
-    y: clientArea.y
+    width: cardWidth + shadowMargin * 2
+    height: cardHeight + shadowMargin * 2
+    x: Math.round(target.x + (target.width - width) / 2)
+    y: Math.round(target.y + (target.height - height) / 2)
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus | Qt.BypassWindowManagerHint
-    // flags: Qt.Tool | Qt.BypassWindowManagerHint | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus
-    // flags: Qt.Tool | Qt.BypassWindowManagerHint | Qt.FramelessWindowHint
-    // color: "transparent" // PlasmaCore.Dialog
     visible: false
-    // outputOnly: true
-    backgroundHints: PlasmaCore.Types.NoBackground // PlasmaCore.Dialog
-    // type: PlasmaCore.Dialog.OnScreenDisplay
-    location: PlasmaCore.Types.Desktop // PlasmaCore.Dialog
+    backgroundHints: PlasmaCore.Types.NoBackground
+    location: PlasmaCore.Types.Desktop
 
     function init() {
         suggestionsVisibility = KWin.readConfig("suggestionsVisibility", 0);
-        suggestionsInsideTile = KWin.readConfig("suggestionsMode", 0) == 0;
         excludeOtherScreens = !KWin.readConfig("suggestOtherScreens", false);
         excludeOtherDesktops = !KWin.readConfig("suggestOtherDesktops", false);
         excludeOtherActivities = !KWin.readConfig("suggestOtherActivities", false);
         excludeAutoTiled = !KWin.readConfig("suggestAutoTiled", false);
-        excludeMinimized = !KWin.readConfig("suggestMinimized", false);
+        excludeMinimized = !KWin.readConfig("suggestMinimized", true);
+        duration = Math.max(0.5, KWin.readConfig("snapAssistTime", 3.5)) * 1000;
     }
 
-    function updateValid(addedWindow) {
-        let valid = [];
-
-        for (let i = 0; i < Workspace.stackingOrder.length; i++) {
-            let window = Workspace.stackingOrder[i];
-            if (window == addedWindow) continue;
-            if (!root.isValidWindow(window)) continue;
-            if (window.fullScreen) continue;
-            // if (window.maximizeMode > 0) continue;
-            if (excludeAutoTiled && window.mt_auto) continue;
-            if (excludeMinimized && window.minimized) continue;
-            if (excludeOtherScreens && window.output != activeScreen) continue;
-            if (excludeOtherDesktops && window.desktops.length > 0 && !window.desktops.includes(currentDesktop)) continue;
-            if (excludeOtherActivities && window.activities.length > 0 && !window.activities.includes(currentActivity)) continue;
-            valid.push(window);
-        }
-
-        switch (sortMode) {
-            case 0: // newest focused first
-                valid.reverse();
-                break;
-            case 1: // oldest focused first
-                break;
-            case 2: // a-z
-                valid.sort((a, b) => a.caption.toLowerCase().localeCompare(b.caption.toLowerCase()));
-                break;
-        }
-
-        validWindows = valid;
+    function hide() {
+        visible = false;
+        targets = [];
+        validWindows = [];
+        snappedWindow = null;
     }
 
-    function updateSizes() {
-        let count = validWindows.length;
-
-        log('Valid count: ' + count);
-
-        let usableHeight = suggestionsInsideTile ? convertedOverlay[activeIndex].height : clientArea.height - 180;
-        let usableWidth = suggestionsInsideTile ? convertedOverlay[activeIndex].width : clientArea.width / 2;
-        let wantedRatio = 16 / 9;
-        let ratio = usableWidth / usableHeight;
-
-        if (!suggestionsInsideTile) {
-            if (ratio < wantedRatio) {
-                usableWidth = parseInt(usableWidth);
-                usableHeight = parseInt(usableWidth / wantedRatio);
-            } else {
-                usableHeight = parseInt(usableHeight);
-                usableWidth = parseInt(usableHeight * wantedRatio);
-            }
-        }
-
-        colCount = Math.ceil(Math.sqrt(count));
-        rowCount = Math.ceil(count / colCount);
-        cellWidth = (usableWidth - gridSpacing * (colCount + 1)) / Math.max(colCount, 2);
-        log('CellWidth before: ' + cellWidth);
-        if (suggestionsInsideTile) {
-            if (cellWidth < 320) {
-                colCount = Math.min(count, Math.floor(convertedOverlay[activeIndex].width / 320));
-            } else {
-                colCount = Math.min(count, Math.floor(convertedOverlay[activeIndex].width / cellWidth));
-            }
-            cellWidth = (convertedOverlay[activeIndex].width - gridSpacing * (colCount + 1)) / Math.max(colCount, 2);
-        }
-        log('ColCount: ' + colCount + ' width: ' + cellWidth + ' gridSpacing: ' + gridSpacing + ' width: ' + convertedOverlay[activeIndex].width + ' usable: ' + usableWidth);
-        cellBottomMargin = Kirigami.Units.iconSizes.large / 4;
-        previewHeight = (usableHeight - gridSpacing * (rowCount + 1)) / Math.max(colCount, 2);
-        if (suggestionsInsideTile && previewHeight < 200) {
-            rowCount = Math.ceil(count / colCount);
-            previewHeight = 200;
-        }
-        cellHeight = previewHeight - cellBottomMargin - textSize;
-        totalWidth = suggestionsInsideTile ? convertedOverlay[activeIndex].width : cellWidth * Math.max(colCount, 2) + gridSpacing * (colCount + 1);
-        totalHeight = suggestionsInsideTile ? convertedOverlay[activeIndex].height : previewHeight * rowCount + gridSpacing * (rowCount + 1);
-        cellRatio = cellWidth / previewHeight;
-        log('Count: ' + count + ' rowCount: ' + rowCount + ' colCount: ' + colCount + ' width: ' + usableWidth + ' height: ' + usableHeight + ' ratio: ' + ratio + ' wanted ratio: ' + wantedRatio + ' cell width: ' + cellWidth + ' cell height: ' + cellHeight + ' totalHeight: ' + totalHeight);
+    function isOnCurrentDesktop(window) {
+        return (window.onAllDesktops || window.desktops.includes(Workspace.currentDesktop))
+            && (window.activities.length == 0 || window.activities.includes(Workspace.currentActivity));
     }
 
-    function showSuggestions(window, screen, virtualDesktop, activity, isDefault, layoutIndex, tileIndex) {
-        log('screen: ' + screen.name + ' virtualDesktop: ' + virtualDesktop.id + ' activity: ' + activity + ' isDefault: ' + isDefault + ' layoutIndex: ' + layoutIndex + ' tileIndex: ' + tileIndex);
-        activeScreen = screen;
-        currentDesktop = virtualDesktop;
-        currentActivity = activity;
-        windowSuggestions.isDefault = isDefault;
-        windowSuggestions.layoutIndex = layoutIndex;
-        windowSuggestions.tileIndex = tileIndex;
-
-        clientArea = Workspace.clientArea(KWin.FullScreenArea, activeScreen, currentDesktop);
-        activeIndex = 0;
-        skipIndex = tileIndex;
-
-        convertLayoutToScreen();
-
-        updateValid(window);
-
-        if (validWindows.length > 0 && convertedOverlay.length > 0) {
-            updateSizes();
-            updateOffsets();
-            windowSuggestions.visible = true;
-        }
+    function isVisibleSnapped(window) {
+        return root.isValidWindow(window) && !window.minimized && isOnCurrentDesktop(window) && window.output.name == activeScreen.name
+            && (window == snappedWindow || window.tile != null || root.isTiled(window));
     }
 
-    function convertLayoutToScreen() {
-        let layout = isDefault ? popupGridLayouts[layoutIndex].tiles : popupGridAllLayouts[layoutIndex].tiles;
-        log('Window suggestions layout to convert: ' + JSON.stringify(layout));
-        let converted = [];
-        for (let i = 0; i < layout.length; i++) {
-            if (i == skipIndex) continue;
-            let tile = layout[i];
-            let width = (tile.pxW == undefined ? tile.w / 100 * windowSuggestions.width : tile.pxW);
-            let height = (tile.pxH == undefined ? tile.h / 100 * windowSuggestions.height : tile.pxH);
+    function isOccupied(area) {
+        return Workspace.stackingOrder.some((window) => {
+            if (!isVisibleSnapped(window)) return false;
+            let width = Math.min(area.x + area.width, window.x + window.width) - Math.max(area.x, window.x);
+            let height = Math.min(area.y + area.height, window.y + window.height) - Math.max(area.y, window.y);
+            return width > 0 && height > 0 && width * height > area.width * area.height * 0.5;
+        });
+    }
 
-            // Temporarily add clientArea x/y since it is needed for calculating margins
-            let geometry = {
-                x: clientArea.x + ((tile.pxX == undefined ? tile.x / 100 * windowSuggestions.width : tile.pxX) - (tile.aX == undefined ? 0 : tile.aX * width / 100)),
-                y: clientArea.y + ((tile.pxY == undefined ? tile.y / 100 * windowSuggestions.height : tile.pxY) - (tile.aY == undefined ? 0 : tile.aY * height / 100)),
+    // Space left on the screen next to a snapped area, nearest first
+    function remainingAreas(rect, area, native) {
+        let left = Math.abs(rect.x - area.x) < 3;
+        let top = Math.abs(rect.y - area.y) < 3;
+        let right = Math.abs(rect.x + rect.width - area.x - area.width) < 3;
+        let bottom = Math.abs(rect.y + rect.height - area.y - area.height) < 3;
+        let before = {x: area.x, y: area.y, width: rect.x - area.x, height: area.height, slot: native ? 'Left' : ''};
+        let after = {x: rect.x + rect.width, y: area.y, width: area.x + area.width - rect.x - rect.width, height: area.height, slot: native ? 'Right' : ''};
+        let above = {x: area.x, y: area.y, width: area.width, height: rect.y - area.y, slot: native ? 'Top' : ''};
+        let below = {x: area.x, y: rect.y + rect.height, width: area.width, height: area.y + area.height - rect.y - rect.height, slot: native ? 'Bottom' : ''};
+        let areas = [];
+
+        if (top && bottom) {
+            if (!left) areas.push(before);
+            if (!right) areas.push(after);
+        } else if (left && right) {
+            if (!top) areas.push(above);
+            if (!bottom) areas.push(below);
+        } else if (left != right && top != bottom) {
+            // A corner: first the rest of the same column, then the other side
+            let rest = top ? below : above;
+            areas.push({x: rect.x, y: rest.y, width: rect.width, height: rest.height, slot: native ? rest.slot + (left ? 'Left' : 'Right') : ''});
+            areas.push(left ? after : before);
+        }
+        return areas;
+    }
+
+    function layoutAreas(tiles, tileIndex, area) {
+        let convert = (tile) => {
+            let width = tile.pxW == undefined ? tile.w / 100 * area.width : tile.pxW;
+            let height = tile.pxH == undefined ? tile.h / 100 * area.height : tile.pxH;
+            return {
+                x: area.x + (tile.pxX == undefined ? tile.x / 100 * area.width : tile.pxX) - (tile.aX == undefined ? 0 : tile.aX * width / 100),
+                y: area.y + (tile.pxY == undefined ? tile.y / 100 * area.height : tile.pxY) - (tile.aY == undefined ? 0 : tile.aY * height / 100),
                 width: width,
                 height: height,
-                tileIndex: i
+                slot: ''
             };
-            root.addMargins(geometry, true, true, true, true);
-            geometry.x -= clientArea.x;
-            geometry.y -= clientArea.y;
-            converted.push(geometry);
-        }
-        windowSuggestions.convertedOverlay = converted;
+        };
+        let placed = convert(tiles[tileIndex]);
+        // Leave out tiles that the placed window already covers
+        return [...tiles].map(convert).filter((tile, index) => index != tileIndex
+            && (Math.min(placed.x + placed.width, tile.x + tile.width) - Math.max(placed.x, tile.x) < 10
+                || Math.min(placed.y + placed.height, tile.y + tile.height) - Math.max(placed.y, tile.y) < 10));
     }
 
-    function updateOffsets() {
-        if (activeIndex < convertedOverlay.length) {
-            if (suggestionsInsideTile) {
-                offsetX = convertedOverlay[activeIndex].x;
-                offsetY = convertedOverlay[activeIndex].y;
+    function updateValid() {
+        let shown = [];
+        let hidden = [];
+        let order = [...Workspace.stackingOrder].reverse();
+
+        for (let window of order) {
+            if (window == snappedWindow || !root.isValidWindow(window) || window.fullScreen) continue;
+            if (excludeAutoTiled && window.mt_auto) continue;
+            if (excludeMinimized && window.minimized) continue;
+            if (excludeOtherScreens && window.output.name != activeScreen.name) continue;
+            if (excludeOtherDesktops && !window.onAllDesktops && !window.desktops.includes(Workspace.currentDesktop)) continue;
+            if (excludeOtherActivities && window.activities.length > 0 && !window.activities.includes(Workspace.currentActivity)) continue;
+            // Do not pull away windows that are already snapped next to this one
+            if (isVisibleSnapped(window)) continue;
+            if (window.minimized || !isOnCurrentDesktop(window)) {
+                hidden.push(window);
             } else {
-                let overlay = convertedOverlay[activeIndex];
-                let rightSpace = clientArea.width - overlay.x - overlay.width;
-                if (overlay.x < rightSpace) {
-                    offsetX = Math.min(clientArea.width - rightSpace + 2, clientArea.width - totalWidth - 2);
-                } else {
-                    offsetX = Math.max(overlay.x - totalWidth - 2, 2);
-                }
-
-                offsetY = overlay.y - ((totalHeight + 80 - overlay.height) / 2);
-                if (offsetY < 0) {
-                    offsetY = 0;
-                } else if (offsetY + totalHeight + 80 > clientArea.height) {
-                    offsetY = clientArea.height - totalHeight - 80;
-                }
+                shown.push(window);
             }
         }
+        validWindows = [...shown, ...hidden];
     }
 
-    function selectSuggestion(index, tileIndex) {
-        log('Select suggestion: ' + index + ' ' + tileIndex);
-        activeIndex = index;
-        if (suggestionsInsideTile) {
-            updateSizes();
+    function suggest(window, screen, areas) {
+        hide();
+        activeScreen = screen;
+        snappedWindow = window;
+        targets = areas.filter((area) => area.width >= 260 && area.height >= 220 && !isOccupied(area));
+        updateValid();
+        if (targets.length == 0 || validWindows.length == 0) {
+            hide();
+            return;
         }
-        updateOffsets();
+        restartCountdown();
+        visible = true;
     }
 
-    function addWindowToSelected(window) {
-        log('Selected window caption: ' + window.caption);
+    function restartCountdown() {
+        elapsed = 0;
+        hovered = false;
+        pointerMoved = false;
+        pointerStart = Workspace.cursorPos;
+    }
 
-        if (activeIndex != -1 && validWindows.length > 0) {
-            let localWindows = [...validWindows];
-            let overlays = JSON.parse(JSON.stringify(windowSuggestions.convertedOverlay)); // Workaround for a strange bug where wrong item is fetched even if activeIndex is correct
-            let geometry = overlays.splice(activeIndex, 1)[0];
-            windowSuggestions.convertedOverlay = [...overlays];
-            geometry.x += clientArea.x;
-            geometry.y += clientArea.y;
-            let index = localWindows.indexOf(window);
-            if (index != -1) {
-                localWindows.splice(index, 1);
+    function place(window) {
+        let area = targets[0];
+        let original = snappedWindow;
+        placing = true;
 
-                if (!window.desktops.includes(currentDesktop)) {
-                    window.desktops = [currentDesktop];
-                }
-                if (!window.activities.includes(currentActivity)) {
-                    window.activities = [currentActivity];
-                }
-                if (window.mt_auto) {
-                    autoTiler.disableAutoTiling(window);
-                }
-                if (window.minimized) {
-                    window.minimized = false;
-                }
-                if (window.maximizeMode > 0) {
-                    window.setMaximize(false, false);
-                }
-                if (!window.mt_originalSize) {
-                    window.mt_originalSize = {x: window.x, y: window.y, width: window.width, height: window.height};
-                }
-                root.moveAndResizeWindow(window, geometry);
-                Workspace.raiseWindow(window);
-
-                activeIndex = 0;
-
-                if (localWindows.length == 0 || convertedOverlay.length == 0) {
-                    windowSuggestions.visible = false;
-                    validWindows = [];
-                } else {
-                    validWindows = localWindows;
-                    if (suggestionsInsideTile) {
-                        updateSizes();
-                    }
-                    updateOffsets();
-                }
+        if (!window.onAllDesktops && !window.desktops.includes(Workspace.currentDesktop)) {
+            window.desktops = [Workspace.currentDesktop];
+        }
+        if (window.activities.length > 0 && !window.activities.includes(Workspace.currentActivity)) {
+            window.activities = [Workspace.currentActivity];
+        }
+        if (window.mt_auto) {
+            autoTiler.disableAutoTiling(window);
+        }
+        if (window.minimized) {
+            window.minimized = false;
+        }
+        if (window.maximizeMode > 0) {
+            window.setMaximize(false, false);
+        }
+        if (area.slot) {
+            if (window.output.name != activeScreen.name) {
+                Workspace.sendClientToScreen(window, activeScreen);
             }
+            Workspace.activeWindow = window;
+            Workspace['slotWindowQuickTile' + area.slot]();
+        } else {
+            if (!window.mt_originalSize) {
+                window.mt_originalSize = {x: window.x, y: window.y, width: window.width, height: window.height};
+            }
+            let geometry = {x: area.x, y: area.y, width: area.width, height: area.height};
+            root.addMargins(geometry, true, true, true, true, Workspace.clientArea(KWin.FullScreenArea, activeScreen, Workspace.currentDesktop));
+            root.tileWindow(window, geometry);
+        }
+        Workspace.raiseWindow(window);
+        if (original && !original.deleted) {
+            Workspace.activeWindow = original;
+        }
+        placing = false;
+
+        let rest = targets.slice(1);
+        let windows = [...validWindows].filter((w) => w != window);
+        if (rest.length == 0 || windows.length == 0) {
+            hide();
+        } else {
+            validWindows = windows;
+            targets = rest;
+            restartCountdown();
         }
     }
 
     function windowClosed(window) {
-        log('Closed window caption: ' + window.caption);
-
-        if (activeIndex != -1 && validWindows.length > 0) {
-            let localWindows = [...validWindows];
-            let index = localWindows.indexOf(window);
-            if (index != -1) {
-                localWindows.splice(index, 1);
-
-                if (localWindows.length == 0) {
-                    validWindows = [];
-                } else {
-                    validWindows = localWindows;
-                    if (suggestionsInsideTile) {
-                        updateSizes();
-                    }
-                }
-            }
+        if (!visible) return;
+        if (window == snappedWindow) {
+            hide();
+            return;
+        }
+        let windows = [...validWindows].filter((w) => w != window);
+        if (windows.length == 0) {
+            hide();
+        } else if (windows.length != validWindows.length) {
+            validWindows = windows;
         }
     }
 
@@ -310,207 +245,212 @@ PlasmaCore.Dialog {
         width: windowSuggestions.width
         height: windowSuggestions.height
 
-        TapHandler {
-            onTapped: windowSuggestions.visible = false;
-        }
-
         Colors {
             id: colors
         }
 
-        Repeater {
-            id: tileRepeater
-            model: windowSuggestions.convertedOverlay
+        // Outline of the area that a chosen window will fill. Never takes input.
+        PlasmaCore.Dialog {
+            property bool outputOnly: true
+
+            x: windowSuggestions.target.x
+            y: windowSuggestions.target.y
+            width: windowSuggestions.target.width
+            height: windowSuggestions.target.height
+            visible: windowSuggestions.visible
+            flags: Qt.BypassWindowManagerHint | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
+            backgroundHints: PlasmaCore.Types.NoBackground
+            location: PlasmaCore.Types.Desktop
 
             Item {
-                id: tile
-
-                property bool active: activeIndex == index
-                property int tileIndex: modelData.tileIndex
-
-                x: modelData.x
-                y: modelData.y
-                width: modelData.width
-                height: modelData.height
+                width: windowSuggestions.target.width
+                height: windowSuggestions.target.height
 
                 Rectangle {
                     anchors.fill: parent
-                    anchors.margins: tilePadding
-                    border.color: colors.tileBorderColor
+                    anchors.margins: 8
+                    radius: 14
+                    color: Qt.alpha(colors.accentColor, windowSuggestions.hovered ? 0.14 : 0.07)
+                    border.color: Qt.alpha(colors.accentColor, windowSuggestions.hovered ? 0.9 : 0.5)
                     border.width: 2
-                    color: active ? colors.tileBackgroundColorActive : colors.tileBackgroundColorIntense
-                    radius: 12
 
-                    Text {
-                        anchors.centerIn: parent
-                        color: colors.overlayTextColor
-                        textFormat: Text.StyledText
-                        text: "<b>Select a window to tile here</b>"
-                        font.pixelSize: 16
-                        font.family: "Noto Sans"
-                        horizontalAlignment: Text.AlignHCenter
-                        visible: active && !suggestionsInsideTile
-                    }
+                    Behavior on color { ColorAnimation { duration: Kirigami.Units.shortDuration } }
+                    Behavior on border.color { ColorAnimation { duration: Kirigami.Units.shortDuration } }
+                }
+            }
+        }
 
-                    TapHandler {
-                        gesturePolicy: TapHandler.ReleaseWithinBounds
-                        onTapped: selectSuggestion(index, tileIndex);
+        Timer {
+            interval: 50
+            repeat: true
+            running: windowSuggestions.visible
+            onTriggered: {
+                if (root.moving || root.resizing) {
+                    hide();
+                    return;
+                }
+                let pos = Workspace.cursorPos;
+                // A pointer that was simply left where the window was dropped does not count as hovering
+                if (!pointerMoved && Math.hypot(pos.x - pointerStart.x, pos.y - pointerStart.y) > 8) {
+                    pointerMoved = true;
+                }
+                let left = windowSuggestions.x + shadowMargin;
+                let top = windowSuggestions.y + shadowMargin;
+                let over = pointerMoved && pos.x >= left && pos.x <= left + cardWidth && pos.y >= top && pos.y <= top + cardHeight;
+                if (hovered && !over) {
+                    elapsed = Math.min(elapsed, duration / 2);
+                }
+                hovered = over;
+                if (!hovered) {
+                    elapsed += interval;
+                    if (elapsed >= duration) {
+                        hide();
                     }
                 }
             }
         }
 
-        Item {
-            height: suggestionsInsideTile ? totalHeight : totalHeight + 80
-            width: totalWidth
-            anchors.top: parent.top
-            // anchors.topMargin: (clientArea.height - height) / 2
-            anchors.topMargin: offsetY
-            anchors.left: parent.left
-            anchors.leftMargin: offsetX
+        Kirigami.ShadowedRectangle {
+            id: card
+            x: shadowMargin
+            y: shadowMargin
+            width: cardWidth
+            height: cardHeight
+            color: Qt.alpha(colors.surfaceColor, 0.96)
+            border.color: colors.hairlineColor
+            border.width: 1
+            radius: 14
+            shadow.size: 28
+            shadow.yOffset: 6
+            shadow.color: Qt.rgba(0, 0, 0, 0.45)
+
+            Text {
+                anchors.left: parent.left
+                anchors.leftMargin: windowSuggestions.padding + 6
+                anchors.right: closeButton.left
+                y: windowSuggestions.padding
+                height: headerHeight - 8
+                verticalAlignment: Text.AlignVCenter
+                text: cardWidth > 300 ? "Choose a window for this space" : "Place here"
+                elide: Text.ElideRight
+                color: colors.textColor
+                font.family: Kirigami.Theme.defaultFont.family
+                font.pixelSize: 13
+                font.weight: Font.Medium
+            }
 
             Rectangle {
-                id: cellWrapper
-                width: totalWidth
-                height: suggestionsInsideTile ? totalHeight : totalHeight + 80
-                color: suggestionsInsideTile ? "transparent" : "#BB000000"
-                border.width: 1
-                border.color: suggestionsInsideTile ? "transparent" : "#80FFFFFF"
-                radius: 6
+                id: closeButton
+                anchors.right: parent.right
+                anchors.rightMargin: padding
+                y: padding
+                width: headerHeight - 8
+                height: headerHeight - 8
+                radius: height / 2
+                color: closeHover.hovered ? colors.tileSiblingColor : "transparent"
 
-                GridView {
-                    id: listView
-                    model: validWindows
-                    width: colCount * (windowSuggestions.cellWidth + gridSpacing)
-                    // height: rowCount * (previewHeight + gridSpacing)
-                    height: suggestionsInsideTile ? Math.min((previewHeight + gridSpacing) * rowCount, totalHeight - 80 - gridSpacing * 2) : totalHeight - 80 - gridSpacing * 2
-                    cellWidth: windowSuggestions.cellWidth + gridSpacing
-                    cellHeight: previewHeight + gridSpacing
-                    interactive: suggestionsInsideTile ? true : false
-                    clip: suggestionsInsideTile
-                    anchors.top: parent.top
-                    anchors.topMargin: suggestionsInsideTile ? (cellWrapper.height - height) / 2 : 40 + gridSpacing
-                    anchors.left: parent.left
-                    anchors.leftMargin: suggestionsInsideTile ? (cellWrapper.width + gridSpacing - width) / 2 : gridSpacing
+                Text {
+                    anchors.centerIn: parent
+                    text: "✕"
+                    color: colors.textColor
+                    font.pixelSize: 11
+                }
+                HoverHandler { id: closeHover }
+                TapHandler {
+                    gesturePolicy: TapHandler.ReleaseWithinBounds
+                    onTapped: hide()
+                }
+            }
 
-                    delegate: Rectangle {
-                        width: windowSuggestions.cellWidth
-                        height: previewHeight
-                        color: "transparent"
+            GridView {
+                id: grid
+                x: padding
+                y: padding + headerHeight
+                width: columns * cellWidth
+                height: rows * cellHeight
+                cellWidth: windowSuggestions.cellWidth
+                cellHeight: windowSuggestions.cellHeight
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                model: validWindows
 
-                        property real previewRatio: modelData.width / modelData.height
-                        property int previewActualWidth: previewRatio > cellRatio ? windowSuggestions.cellWidth : windowSuggestions.cellHeight * previewRatio
-                        property int previewActualHeight: previewRatio > cellRatio ? windowSuggestions.cellWidth / previewRatio : windowSuggestions.cellHeight
+                delegate: Item {
+                    width: grid.cellWidth
+                    height: grid.cellHeight
 
-                        WindowThumbnail {
-                            id: preview
-                            client: modelData
-                            width: previewActualWidth
-                            height: previewActualHeight
-                            anchors.centerIn: parent
-                            anchors.verticalCenterOffset: -((textSize + cellBottomMargin) / 2)
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: 4
+                        radius: 9
+                        color: itemHover.hovered ? Qt.alpha(colors.accentColor, 0.3) : colors.tileIdleColor
+                        border.width: itemHover.hovered ? 2 : 1
+                        border.color: itemHover.hovered ? colors.accentColor : colors.hairlineColor
 
-                            TapHandler {
-                                gesturePolicy: TapHandler.ReleaseWithinBounds
-                                onTapped: addWindowToSelected(modelData);
+                        Behavior on color { ColorAnimation { duration: Kirigami.Units.shortDuration } }
+
+                        Item {
+                            id: previewArea
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.margins: 8
+                            height: parent.height - 42
+
+                            readonly property real ratio: modelData.width / Math.max(1, modelData.height)
+
+                            WindowThumbnail {
+                                anchors.centerIn: parent
+                                client: modelData
+                                width: Math.min(parent.width, parent.height * previewArea.ratio)
+                                height: Math.min(parent.height, parent.width / previewArea.ratio)
                             }
+                        }
 
-                            Kirigami.Icon {
-                                id: icon
-                                width: Kirigami.Units.iconSizes.large
-                                height: Kirigami.Units.iconSizes.large
-                                source: modelData.icon
-                                anchors.horizontalCenter: preview.horizontalCenter
-                                anchors.verticalCenter: preview.bottom
-                                anchors.verticalCenterOffset: -Math.round(height / 4)
+                        Kirigami.Icon {
+                            id: windowIcon
+                            anchors.left: parent.left
+                            anchors.leftMargin: 8
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: 7
+                            width: 18
+                            height: 18
+                            source: modelData.icon
+                        }
 
-                                PlasmaComponents.Label {
-                                    id: text
-                                    width: windowSuggestions.cellWidth
-                                    height: textSize
-                                    text: modelData.caption
-                                    anchors.top: parent.bottom
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    horizontalAlignment: Text.AlignHCenter
-                                    elide: Text.ElideRight
-                                    color: "white"
+                        Text {
+                            anchors.left: windowIcon.right
+                            anchors.leftMargin: 6
+                            anchors.right: parent.right
+                            anchors.rightMargin: 8
+                            anchors.verticalCenter: windowIcon.verticalCenter
+                            text: modelData.caption
+                            textFormat: Text.PlainText
+                            elide: Text.ElideRight
+                            color: colors.textColor
+                            font.family: Kirigami.Theme.defaultFont.family
+                            font.pixelSize: 12
+                        }
 
-                                    background: Rectangle {
-                                        anchors.centerIn: parent
-                                        anchors.verticalCenterOffset: 3
-                                        height: parent.height + 4
-                                        width: parent.contentWidth + 6
-                                        color: "#66000000"
-                                        radius: 3
-                                    }
-                                }
-                            }
+                        HoverHandler { id: itemHover }
+                        TapHandler {
+                            gesturePolicy: TapHandler.ReleaseWithinBounds
+                            onTapped: place(modelData)
                         }
                     }
                 }
             }
+
+            // Time left
             Rectangle {
-                anchors.top: parent.top
-                anchors.topMargin: suggestionsInsideTile ? 4 : 1
                 anchors.left: parent.left
-                anchors.leftMargin: suggestionsInsideTile ? 4 : 1
-                width: suggestionsInsideTile ? totalWidth - 8 : totalWidth - 2
-                height: 40;
-                color: "#EE333333"
-                radius: suggestionsInsideTile ? 12 : 6
-
-                Text {
-                    anchors.centerIn: parent
-                    color: "white"
-                    textFormat: Text.StyledText
-                    text: suggestionsInsideTile ? "Select a window to place here" : "Select a window to place in the highlighted tile"
-                    font.pixelSize: 16
-                    font.family: "Noto Sans"
-                    horizontalAlignment: Text.AlignHCenter
-                }
-
-
-                Text {
-                    anchors.right: parent.right
-                    anchors.rightMargin: 12
-                    anchors.verticalCenter: parent.verticalCenter
-                    color: "white"
-                    textFormat: Text.StyledText
-                    text: "✖"
-                    font.pixelSize: 16
-                    font.family: "Noto Sans"
-                    horizontalAlignment: Text.AlignHCenter
-                }
-
-                TapHandler {
-                    gesturePolicy: TapHandler.ReleaseWithinBounds
-                    onTapped: windowSuggestions.visible = false;
-                }
-            }
-            Rectangle {
+                anchors.leftMargin: padding + 4
                 anchors.bottom: parent.bottom
-                anchors.bottomMargin: suggestionsInsideTile ? 4 : 1
-                anchors.left: parent.left
-                anchors.leftMargin: suggestionsInsideTile ? 4 : 1
-                width: suggestionsInsideTile ? totalWidth - 8 : totalWidth - 2
-                height: 40;
-                color: "#EE333333"
-                radius: suggestionsInsideTile ? 12 : 6
-
-                Text {
-                    anchors.centerIn: parent
-                    color: "white"
-                    textFormat: Text.StyledText
-                    text: "Click a tile to switch to it. Click anywhere else to close suggestions. Disable suggestions (<b>" + config.shortcutToggleTilingSuggestions + "</b>)"
-                    font.pixelSize: 16
-                    font.family: "Noto Sans"
-                    horizontalAlignment: Text.AlignHCenter
-                }
-
-                TapHandler {
-                    gesturePolicy: TapHandler.ReleaseWithinBounds
-                    onTapped: windowSuggestions.visible = false;
-                }
+                anchors.bottomMargin: 5
+                height: 3
+                radius: 1.5
+                width: (parent.width - padding * 2 - 8) * Math.max(0, 1 - elapsed / duration)
+                color: colors.accentColor
+                opacity: windowSuggestions.hovered ? 0.35 : 0.9
             }
         }
     }

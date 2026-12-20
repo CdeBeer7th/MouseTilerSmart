@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import org.kde.kwin
 import org.kde.plasma.core as PlasmaCore
+import org.kde.kirigami as Kirigami
 
 // Window {
 PlasmaCore.Dialog {
@@ -29,6 +30,10 @@ PlasmaCore.Dialog {
     property var revealBox: null
     property bool revealed: false
     property bool currentlyHovered: false
+    property bool smartRevealed: false
+    property var panelBox: null
+    readonly property int pointerGap: 18
+    readonly property color panelColor: Qt.alpha(colors.surfaceColor, root.config.gridTilerOpacity ?? 1)
     property int activeVirtualDesktopIndex: -1
     property var activeVirtualDesktopHoverTime: -1
     property bool virtualDesktopVisibilityOverride: false
@@ -74,6 +79,31 @@ PlasmaCore.Dialog {
         lastShowAll = false;
     }
 
+    function smartReveal() {
+        if (smartRevealed) return;
+        smartRevealed = true;
+        updateScreen(true);
+    }
+
+    function smartHide() {
+        smartRevealed = false;
+        activeLayoutIndex = -1;
+        activeTileIndex = -1;
+        activeVirtualDesktopIndex = -1;
+        toolBar.activeToolBarItemIndex = -1;
+        currentlyHovered = false;
+        updateHintContent();
+        updateRevealed(true);
+    }
+
+    // Distance in pixels from the panel (0 = on it, or between it and the point it was opened from)
+    function smartDistance(x, y) {
+        if (panelBox == null) return 0;
+        let dx = Math.max(panelBox.left - x, 0, x - panelBox.right);
+        let dy = Math.max(panelBox.top - y, 0, y - panelBox.bottom);
+        return Math.hypot(dx, dy);
+    }
+
     function startAnimations() {
         popupTiler.opacity = 0;
         showPopupTilerAnimation.start();
@@ -83,6 +113,7 @@ PlasmaCore.Dialog {
         if (forceUpdate || activeScreen != Workspace.activeScreen) {
             root.logE('updateScreen ' + Workspace.virtualScreenSize);
             if (activeScreen != Workspace.activeScreen) {
+                root.useLayoutsForScreen(Workspace.activeScreen);
                 autoTiler.updateAutoTilersInPopupTiler();
             }
             autoTiler.updateShouldShowScreenEdges();
@@ -189,11 +220,31 @@ PlasmaCore.Dialog {
                 }
             }
 
+            let smartPlacement = root.config.tilerVisibility == 5 && root.config.popupGridAt == 0;
+            if (smartPlacement) {
+                // Open just below the pointer (above it when there is no room), so that
+                // dropping without moving into the panel never tiles by accident
+                positionX = Math.max(0, Math.min(localCursorPos.x - totalWidth / 2, popupTiler.width - totalWidth));
+                positionY = localCursorPos.y + pointerGap;
+                if (positionY + totalHeight > popupTiler.height) {
+                    positionY = localCursorPos.y - pointerGap - totalHeight;
+                }
+            }
+
             if (positionY < 0) {
                 positionY = 0;
             } else if (positionY + totalHeight > popupTiler.height) {
                 positionY = popupTiler.height - totalHeight;
             }
+
+            let panelTop = smartPlacement ? Math.min(positionY, localCursorPos.y) : positionY;
+            let panelBottom = smartPlacement ? Math.max(positionY + totalHeight, localCursorPos.y) : positionY + totalHeight;
+            panelBox = {
+                left: clientArea.x + positionX - 12,
+                right: clientArea.x + positionX + totalWidth + 12,
+                top: clientArea.y + panelTop - 12,
+                bottom: clientArea.y + panelBottom + 12
+            };
 
             if (root.config.tilerVisibility == 3) {
                 let triggerLeft = Math.max(positionX - config.revealMargin, 0);
@@ -390,7 +441,7 @@ PlasmaCore.Dialog {
                     }
                     break;
                 case 'SUGGEST':
-                    enabled = root.systemSettings.showTilingSuggestions;
+                    enabled = root.systemSettings.snapAssist;
                     break;
                 case 'MAXIMIZE':
                     enabled = root.positionAtMoveStart.maximized;
@@ -576,7 +627,7 @@ PlasmaCore.Dialog {
                 hasShortcutHint = true;
             }
             if (root.config.hintToggleTilingSuggestions) {
-                defaultHint += (hasShortcutHint ? " - " : "") + "Suggestions: <b>" + (settings.showTilingSuggestions ? "Enabled": "Disabled") + "</b> (<b>" + root.config.shortcutToggleTilingSuggestions + "</b>)";
+                defaultHint += (hasShortcutHint ? " - " : "") + "Suggestions: <b>" + (settings.snapAssist ? "Enabled": "Disabled") + "</b> (<b>" + root.config.shortcutToggleTilingSuggestions + "</b>)";
                 hasShortcutHint = true;
             }
 
@@ -596,7 +647,9 @@ PlasmaCore.Dialog {
 
     function updateRevealed(forceUpdate = false) {
         var updatedRevealed;
-        if (revealBox == null) {
+        if (root.config.tilerVisibility == 5) {
+            updatedRevealed = smartRevealed;
+        } else if (revealBox == null) {
             updatedRevealed = true;
         } else {
             let x = root.getCursorPosition().x;
@@ -614,7 +667,12 @@ PlasmaCore.Dialog {
         id: mainItem
         width: popupTiler.width
         height: popupTiler.height
-        visible: revealed
+        visible: opacity > 0
+        opacity: revealed ? 1 : 0
+
+        Behavior on opacity {
+            NumberAnimation { duration: revealed ? Kirigami.Units.longDuration : Kirigami.Units.shortDuration; easing.type: Easing.OutCubic }
+        }
 
         property var calculatedWidth: Math.max(toolBar.fullWidth + layoutGrid.columnSpacing * 2, Math.max(virtualDesktopLayout.implicitWidth + layoutGrid.columnSpacing * 2, layoutGrid.implicitWidth + layoutGrid.columnSpacing * 2))
         property var toolbarWidth: config.toolBarPosition < 2 ? calculatedWidth : toolBar.fullWidth + layoutGrid.columnSpacing * 2
@@ -658,22 +716,50 @@ PlasmaCore.Dialog {
 
         Rectangle {
             id: popupDropHint
-            anchors.left: parent.left
-            anchors.leftMargin: popupDropHintX
-            anchors.top: parent.top
-            anchors.topMargin: popupDropHintY
-            width: popupDropHintWidth
-            height: popupDropHintHeight
-            border.color: colors.tileBorderColor
+
+            // Show the window where it will really end up, including gaps
+            readonly property var target: root.previewGeometry(popupDropHintX, popupDropHintY, popupDropHintWidth, popupDropHintHeight, clientArea)
+            property bool animate: false
+
+            x: target.x
+            y: target.y
+            width: target.width
+            height: target.height
+            border.color: Qt.alpha(colors.accentColor, 0.9)
             border.width: 2
-            color: "transparent"
-            radius: 12
-            visible: showPopupDropHint
+            color: Qt.alpha(colors.accentColor, 0.17)
+            radius: 14
+            opacity: showPopupDropHint ? 1 : 0
+            visible: opacity > 0
+
+            // Glide between targets, but do not fly in from the previous one when it first appears
+            onOpacityChanged: animate = opacity > 0.5
+
+            Behavior on opacity { NumberAnimation { duration: Kirigami.Units.shortDuration } }
+            Behavior on x { enabled: popupDropHint.animate; NumberAnimation { duration: Kirigami.Units.longDuration; easing.type: Easing.OutCubic } }
+            Behavior on y { enabled: popupDropHint.animate; NumberAnimation { duration: Kirigami.Units.longDuration; easing.type: Easing.OutCubic } }
+            Behavior on width { enabled: popupDropHint.animate; NumberAnimation { duration: Kirigami.Units.longDuration; easing.type: Easing.OutCubic } }
+            Behavior on height { enabled: popupDropHint.animate; NumberAnimation { duration: Kirigami.Units.longDuration; easing.type: Easing.OutCubic } }
 
             Rectangle {
-                anchors.fill: parent
-                color: colors.hintBackgroundColor
-                radius: 12
+                anchors.centerIn: parent
+                width: dropSizeText.implicitWidth + 24
+                height: dropSizeText.implicitHeight + 12
+                radius: height / 2
+                color: panelColor
+                border.color: colors.hairlineColor
+                border.width: 1
+                visible: parent.width > width + 24 && parent.height > height + 24
+
+                Text {
+                    id: dropSizeText
+                    anchors.centerIn: parent
+                    text: Math.round(popupDropHint.target.width) + " × " + Math.round(popupDropHint.target.height)
+                    color: colors.textColor
+                    font.family: Kirigami.Theme.defaultFont.family
+                    font.pixelSize: 13
+                    font.weight: Font.Medium
+                }
             }
         }
 
@@ -691,14 +777,17 @@ PlasmaCore.Dialog {
             visible: mainItem.toolbarEnabled
         }
 
-        Rectangle {
+        Kirigami.ShadowedRectangle {
             id: layouts
             width: mainItem.calculatedWidth
             height: layoutGrid.implicitHeight + layoutGrid.rowSpacing * 2
-            color: root.config.gridTilerOpacity != 1 ? Qt.alpha(colors.backgroundColor, root.config.gridTilerOpacity) : colors.backgroundColor
-            border.color: colors.borderColor
+            color: panelColor
+            border.color: colors.hairlineColor
             border.width: 1
-            radius: 8
+            radius: 14
+            shadow.size: 28
+            shadow.yOffset: 6
+            shadow.color: Qt.rgba(0, 0, 0, 0.45)
             visible: virtualDesktopVisibilityOverride || root.config.virtualDesktopVisibility != 1
 
             anchors.left: parent.left
@@ -725,8 +814,8 @@ PlasmaCore.Dialog {
                         width: root.config.gridWidth
                         height: root.config.gridHeight
                         color: "transparent"
-                        border.color: modelData.showDropHint ? colors.tileBorderColor : colors.borderColor
-                        border.width: 1
+                        border.color: colors.hairlineColor
+                        border.width: modelData.showDropHint ? 1 : 0
                         radius: 8
                         clip: modelData.clip == true
 
@@ -748,20 +837,17 @@ PlasmaCore.Dialog {
                                 y: (modelData.y == undefined ? modelData.pxY / clientArea.height : modelData.y / 100) * (tiles.height - borderOffset * 2) + borderOffset - (modelData.aY == undefined ? 0 : modelData.aY * height / 100)
 
                                 Rectangle {
+                                    readonly property bool highlighted: layoutActive && tileActive
+
                                     anchors.fill: parent
-                                    anchors.margins: tilePadding
-                                    border.color: colors.tileBorderColor
+                                    anchors.margins: 1
+                                    border.color: highlighted ? colors.accentColor : colors.hairlineColor
                                     border.width: 1
-                                    // color: "#152030"
-                                    color: "transparent"
-                                    radius: 6
+                                    color: highlighted ? colors.accentColor : (layoutActive ? colors.tileSiblingColor : colors.tileIdleColor)
+                                    radius: 5
                                     opacity: tileDisabled ? 0.3 : 1
 
-                                    Rectangle {
-                                        anchors.fill: parent
-                                        color: layoutActive && tileActive ? colors.tileBackgroundColorActive : colors.tileBackgroundColor
-                                        radius: 6
-                                    }
+                                    Behavior on color { ColorAnimation { duration: Kirigami.Units.shortDuration } }
 
                                     Text {
                                         anchors.centerIn: parent
@@ -769,7 +855,7 @@ PlasmaCore.Dialog {
                                         textFormat: Text.StyledText
                                         // ⸰ ·
                                         text: root.centerInTile && layoutActive && tileActive && hasValidPopupDropHint ? "⸰" : (modelData.t && modelData.t.length > 0 ? modelData.t : "")
-                                        font.pixelSize: 14
+                                        font.pixelSize: Math.max(9, Math.min(14, Math.round(root.config.gridHeight * 0.2)))
                                         font.family: "Noto Sans"
                                         horizontalAlignment: Text.AlignHCenter
                                         visible: root.centerInTile && layoutActive && tileActive && hasValidPopupDropHint ? true : (modelData.t ? modelData.t : false)
@@ -838,10 +924,10 @@ PlasmaCore.Dialog {
             id: virtualDesktop
             width: mainItem.calculatedWidth
             height: virtualDesktopLayout.implicitHeight + layoutGrid.rowSpacing * 2
-            color: root.config.gridTilerOpacity != 1 ? Qt.alpha(colors.backgroundColor, root.config.gridTilerOpacity) : colors.backgroundColor
-            border.color: colors.borderColor
+            color: panelColor
+            border.color: colors.hairlineColor
             border.width: 1
-            radius: 8
+            radius: 14
             visible: root.virtualDesktopVisibile
 
             anchors.left: parent.left
@@ -904,10 +990,10 @@ PlasmaCore.Dialog {
             id: popupHint
             width: mainItem.calculatedWidth
             height: popupHintText.implicitHeight + layoutGrid.rowSpacing * 2
-            color: root.config.gridTilerOpacity != 1 ? Qt.alpha(colors.backgroundColor, root.config.gridTilerOpacity) : colors.backgroundColor
-            border.color: colors.borderColor
+            color: panelColor
+            border.color: colors.hairlineColor
             border.width: 1
-            radius: 8
+            radius: 14
             visible: root.config.showTextHint && hint != null
 
             anchors.left: parent.left
@@ -981,8 +1067,12 @@ PlasmaCore.Dialog {
 
                 updateRevealed();
 
-                let x = root.getCursorPosition().x;
-                let y = root.getCursorPosition().y;
+                // Nothing to hit while hidden, smartHide() has already cleared the selection
+                if (!revealed && root.config.tilerVisibility == 5) return;
+
+                let cursor = root.getCursorPosition();
+                let x = cursor.x;
+                let y = cursor.y;
                 let layoutIndex = -1;
                 let tileIndex = -1;
                 let virtualDesktopIndex = -1;
@@ -1004,7 +1094,7 @@ PlasmaCore.Dialog {
                     }
                 }
 
-                if (layouts.visible) {
+                if (revealed && layouts.visible) {
                     for (let i = 0; i < layoutRepeater.count; i++) {
                         let currentLayout = layoutRepeater.itemAt(i);
                         let currentLayoutPosition = currentLayout.mapToGlobal(Qt.point(0, 0));
@@ -1033,7 +1123,7 @@ PlasmaCore.Dialog {
                     }
                 }
 
-                if (!hoverDetected && root.virtualDesktopVisibile) {
+                if (revealed && !hoverDetected && root.virtualDesktopVisibile) {
                     for (let i = 0; i < virtualDesktopRepeater.count; i++) {
                         let currentVirtualDesktop = virtualDesktopRepeater.itemAt(i);
                         let currentVirtualDesktopPosition = currentVirtualDesktop.mapToGlobal(Qt.point(0, 0));
@@ -1063,7 +1153,7 @@ PlasmaCore.Dialog {
                     updateHintContent();
                 }
 
-                if (!hoverDetected) {
+                if (revealed && !hoverDetected) {
                     toolBarItemIndex = toolBar.findActive(x, y);
                 }
 
@@ -1087,7 +1177,7 @@ PlasmaCore.Dialog {
                             root.hideTiler();
                             break;
                         case 'SUGGEST':
-                            root.systemSettings.showTilingSuggestions = !root.systemSettings.showTilingSuggestions;
+                            root.systemSettings.snapAssist = !root.systemSettings.snapAssist;
                             break;
                         case 'CUSTOMLAYOUT':
                             root.systemSettings.customLayoutsSaveAsPercentages = !root.systemSettings.customLayoutsSaveAsPercentages;

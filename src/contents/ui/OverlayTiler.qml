@@ -1,6 +1,7 @@
 import QtQuick
 import org.kde.kwin
 import org.kde.plasma.core as PlasmaCore
+import org.kde.kirigami as Kirigami
 
 // Window {
 PlasmaCore.Dialog {
@@ -11,11 +12,61 @@ PlasmaCore.Dialog {
     property var tilePadding: 2
     property int activeIndex: -1
     property int spanFromIndex: -1
-    property int minSpanX: -1
-    property int minSpanY: -1
-    property int maxSpanX: -1
-    property int maxSpanY: -1
+    property real minSpanX: -1
+    property real minSpanY: -1
+    property real maxSpanX: -1
+    property real maxSpanY: -1
     property var convertedOverlay: ([])
+    property bool smartRevealed: false
+    property bool movedSinceReveal: false
+    property real revealX: 0
+    property real revealY: 0
+    property var selection: null
+    readonly property bool revealed: root.config.tilerVisibility != 5 || smartRevealed
+
+    // In smart mode the overlay appears on hold and then stays, since reaching a far tile needs fast moves
+    function smartReveal() {
+        if (smartRevealed) return;
+        smartRevealed = true;
+        let pos = root.getCursorPosition();
+        revealX = pos.x;
+        revealY = pos.y;
+        movedSinceReveal = false;
+        root.updateWindowVisibility();
+    }
+
+    // Pausing in a cell makes it the first corner of the area; moving on then stretches the area
+    function smartRest(x, y) {
+        if (!movedSinceReveal || spanFromIndex != -1 || activeIndex == -1) return;
+        startSpanHere();
+    }
+
+    function startSpanHere() {
+        spanFromIndex = activeIndex;
+        updateSpan();
+    }
+
+    // Area that the window would fill, relative to the overlay, or null
+    function updateSelection() {
+        let geometry = getGeometry();
+        if (geometry == null) {
+            selection = null;
+            return;
+        }
+        let preview = root.previewGeometry(geometry.x - clientArea.x, geometry.y - clientArea.y, geometry.width, geometry.height, clientArea);
+        preview.x -= root.config.overlayScreenEdgeMargin;
+        preview.y -= root.config.overlayScreenEdgeMargin;
+        selection = preview;
+    }
+
+    onRevealedChanged: updateSelection()
+
+    function smartHide() {
+    }
+
+    function smartDistance(x, y) {
+        return 0;
+    }
 
     // Workaround for plasma 6.6 and earlier - needed by Window and Plasma Dialog - replaced by Qt.WindowTransparentForInput in Plasma 6.7
     property bool outputOnly: true
@@ -98,21 +149,22 @@ PlasmaCore.Dialog {
             maxSpanX = Math.max(itemActive.x + itemActive.width, itemSpan.x + itemSpan.width);
             maxSpanY = Math.max(itemActive.y + itemActive.height, itemSpan.y + itemSpan.height);
         }
+        updateSelection();
         root.log('Span activeIndex: ' + activeIndex + ' spanFromIndex: ' + spanFromIndex + ' minSpanX: ' + minSpanX + ' minSpanY: ' + minSpanY + ' maxSpanX: ' + maxSpanX + ' maxSpanY: ' + maxSpanY);
     }
 
     function getGeometry() {
-        if (activeIndex >= 0) {
+        if (revealed && activeIndex >= 0) {
             let x, y, width, height;
             if (spanFromIndex >= 0) {
-                x = clientArea.x + minSpanX;
-                y = clientArea.y + minSpanY;
+                x = clientArea.x + root.config.overlayScreenEdgeMargin + minSpanX;
+                y = clientArea.y + root.config.overlayScreenEdgeMargin + minSpanY;
                 width = maxSpanX - minSpanX;
                 height = maxSpanY - minSpanY;
             } else {
                 let item = tileRepeater.itemAt(activeIndex);
-                x = clientArea.x + item.x;
-                y = clientArea.y + item.y;
+                x = clientArea.x + root.config.overlayScreenEdgeMargin + item.x;
+                y = clientArea.y + root.config.overlayScreenEdgeMargin + item.y;
                 width = item.width;
                 height = item.height;
             }
@@ -147,6 +199,12 @@ PlasmaCore.Dialog {
         id: mainItem
         width: overlayTiler.width
         height: overlayTiler.height
+        visible: opacity > 0
+        opacity: revealed ? 1 : 0
+
+        Behavior on opacity {
+            NumberAnimation { duration: Kirigami.Units.longDuration; easing.type: Easing.OutCubic }
+        }
 
         SequentialAnimation {
             id: showOverlayTilerAnimation
@@ -195,21 +253,18 @@ PlasmaCore.Dialog {
 
                 Rectangle {
                     anchors.fill: parent
-                    anchors.margins: tilePadding
-                    border.color: colors.tileBorderColor
-                    border.width: 2
-                    color: "transparent"
+                    anchors.margins: 4
+                    border.color: spannedFrom ? colors.accentColor : Qt.alpha(colors.textColor, 0.26)
+                    border.width: spannedFrom ? 2 : 1
+                    color: Qt.alpha(colors.surfaceColor, active || spanned ? 0.15 : 0.4)
                     radius: 12
 
-                    Rectangle {
-                        anchors.fill: parent
-                        radius: 12
-                        color: active || spanned ? colors.tileBackgroundColorActive : colors.tileBackgroundColor
-                    }
+                    Behavior on color { ColorAnimation { duration: Kirigami.Units.shortDuration } }
+                    Behavior on border.color { ColorAnimation { duration: Kirigami.Units.shortDuration } }
 
                     Text {
                         anchors.centerIn: parent
-                        color: colors.overlayTextColor
+                        color: colors.textColor
                         textFormat: Text.StyledText
                         text: {
                             let defaultHint = "";
@@ -270,6 +325,59 @@ PlasmaCore.Dialog {
         }
 
         Rectangle {
+            id: selectionRect
+
+            property bool animate: false
+
+            // Keep the last geometry while fading out
+            property var target: ({x: 0, y: 0, width: 0, height: 0})
+            Connections {
+                target: overlayTiler
+                function onSelectionChanged() {
+                    if (selection != null) selectionRect.target = selection;
+                }
+            }
+
+            x: target.x
+            y: target.y
+            width: target.width
+            height: target.height
+            radius: 14
+            color: Qt.alpha(colors.accentColor, 0.28)
+            border.color: colors.accentColor
+            border.width: 2
+            opacity: selection != null ? 1 : 0
+            visible: opacity > 0
+            onOpacityChanged: animate = opacity > 0.5
+
+            Behavior on opacity { NumberAnimation { duration: Kirigami.Units.shortDuration } }
+            Behavior on x { enabled: selectionRect.animate; NumberAnimation { duration: Kirigami.Units.shortDuration; easing.type: Easing.OutCubic } }
+            Behavior on y { enabled: selectionRect.animate; NumberAnimation { duration: Kirigami.Units.shortDuration; easing.type: Easing.OutCubic } }
+            Behavior on width { enabled: selectionRect.animate; NumberAnimation { duration: Kirigami.Units.shortDuration; easing.type: Easing.OutCubic } }
+            Behavior on height { enabled: selectionRect.animate; NumberAnimation { duration: Kirigami.Units.shortDuration; easing.type: Easing.OutCubic } }
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: selectionText.implicitWidth + 24
+                height: selectionText.implicitHeight + 12
+                radius: height / 2
+                color: Qt.alpha(colors.surfaceColor, 0.94)
+                border.color: colors.hairlineColor
+                border.width: 1
+
+                Text {
+                    id: selectionText
+                    anchors.centerIn: parent
+                    text: Math.round(selectionRect.target.width) + " × " + Math.round(selectionRect.target.height)
+                    color: colors.textColor
+                    font.family: Kirigami.Theme.defaultFont.family
+                    font.pixelSize: 13
+                    font.weight: Font.Medium
+                }
+            }
+        }
+
+        Rectangle {
             id: popupWindowCursor
             anchors.left: parent.left
             anchors.leftMargin: root.getCursorPosition().x - clientArea.x - 6
@@ -299,6 +407,10 @@ PlasmaCore.Dialog {
             running: overlayTiler.visible
             onTriggered: {
                 updateScreen();
+
+                if (Math.hypot(root.getCursorPosition().x - revealX, root.getCursorPosition().y - revealY) > 24) {
+                    movedSinceReveal = true;
+                }
 
                 let localCursorPos = Workspace.activeScreen.mapFromGlobal(root.getCursorPosition());
                 let x = localCursorPos.x - root.config.overlayScreenEdgeMargin;

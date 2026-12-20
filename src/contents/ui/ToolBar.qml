@@ -157,7 +157,7 @@ Item {
                             case 'BELOW':
                                 return root.currentlyMovedWindow ? root.currentlyMovedWindow.keepBelow : false;
                             case 'SUGGEST':
-                                return root.systemSettings.showTilingSuggestions;
+                                return root.systemSettings.snapAssist;
                             case 'MAXIMIZE':
                                 return root.positionAtMoveStart.maximized;
                             case 'TRUEMAX':

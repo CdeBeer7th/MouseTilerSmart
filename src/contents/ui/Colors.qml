@@ -8,6 +8,13 @@ Item {
         return Kirigami.ColorUtils.brightnessForColor(Kirigami.Theme.backgroundColor) === Kirigami.ColorUtils.Light;
     }
 
+    // Derived palette: neutral surfaces, with the theme colour reserved for the active tile
+    readonly property color accentColor: Kirigami.ColorUtils.linearInterpolation(tileBorderColor, "white", 0.24)
+    readonly property color surfaceColor: !config.theme ? backgroundColor : (config.theme == 3 ? "#f4f5f7" : "#1f2227")
+    readonly property color hairlineColor: Qt.alpha(textColor, 0.18)
+    readonly property color tileIdleColor: Qt.alpha(textColor, 0.15)
+    readonly property color tileSiblingColor: Qt.alpha(textColor, 0.28)
+
     property var backgroundColor: {
         switch (config.theme) {
             case 1:

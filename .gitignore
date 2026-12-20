@@ -1,1 +1,3 @@
 mousetiler.kwinscript
+*.kwinscript
+__pycache__/

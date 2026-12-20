@@ -47,12 +47,19 @@ Item {
     property var virtualDesktopChangedSinceMoveStart: false
     property bool useAutoTilerPreview: false
     property bool validAutoTilerPreview: true
-    property list<var> popupGridLayouts: ([])
-    property list<var> popupGridAllLayouts: ([])
+    // Plain var on purpose: every read of a list<var> element copies the whole list.
+    // Assign a new array after changing an entry, so that bindings notice.
+    property var popupGridLayouts: ([])
+    property var popupGridAllLayouts: ([])
+    property var defaultPopupGridLayouts: ([])
+    property var screenPopupGridLayouts: ({})
+    property string activeLayoutSet: ''
+    property var tiledWindows: ({})
+    property var resizeLink: null
     property bool autoTilerEdgeScroll: false
     property var customLayouts: ({})
 
-    property list<var> allConnections: ([])
+    property var allConnections: ([])
 
     property alias systemSettings: settings
 
@@ -153,22 +160,15 @@ SPECIAL_CUSTOM_6
 SPECIAL_CUSTOM_7
 SPECIAL_CUSTOM_8
 SPECIAL_CUSTOM_9`;
-        const defaultOverlayLayout = '4x2';
-        const defaultPopupLayouts = `1x1
-2x1
-3x1
-SPECIAL_SPLIT_HORIZONTAL;Horizontal Split
-0,0,75,100+25,0,75,100+25,0,50,100;75 50 75 (%)
-4x1
-2x2
-SPECIAL_FILL;Fill
-4x2
-SPECIAL_CUSTOM_1
-SPECIAL_CUSTOM_2
-SPECIAL_CUSTOM_3
-SPECIAL_AUTO_TILER_1
-SPECIAL_AUTO_TILER_2
-SPECIAL_AUTO_TILER_3`;
+        const defaultOverlayLayout = '6x4';
+        const defaultPopupLayouts = `2x1;Halves
+0,0,2/3,100+2/3,0,1/3,100;Wide left
+0,0,1/3,100+1/3,0,2/3,100;Wide right
+3x1;Thirds
+0,0,25,100+25,0,50,100+75,0,25,100;Centre stage
+0,0,50,100+50,0,50,50+50,50,50,50;Main and stack
+2x2;Quarters
+1x1+15,8,70,84;Full or focus`;
         const defaultToolBarItems = `CANCEL_MOVE
 TOGGLE_SUGGESTIONS
 TOGGLE_CENTER_IN_TILE
@@ -187,6 +187,9 @@ TOGGLE_AUTO_TILE_DESKTOP`;
         useAutoTilerPreview = KWin.readConfig("debugDesignAuto", false);
 
         popupGridLayouts = convertLayouts(KWin.readConfig("popupLayout", defaultPopupLayouts), defaultPopupLayouts);
+        defaultPopupGridLayouts = [...popupGridLayouts];
+        screenPopupGridLayouts = convertScreenLayouts(KWin.readConfig("screenPopupLayouts", ""));
+        activeLayoutSet = '';
         popupGridAllLayouts = convertLayouts(KWin.readConfig("allPopupLayouts", defaultAllLayouts), defaultAllLayouts);
 
         autoTilerEdgeScroll = KWin.readConfig("autoTilerEdgeScroll", true);
@@ -195,36 +198,43 @@ TOGGLE_AUTO_TILE_DESKTOP`;
             // user settings
             usePopupTilerByDefault: KWin.readConfig("defaultTiler", 0) == 0,
             centerInTileMode: KWin.readConfig("centerInTileMode", 0),
-            rememberTiler: KWin.readConfig("rememberTiler", false),
-            restoreSize: KWin.readConfig("restoreSize", false),
+            rememberTiler: KWin.readConfig("rememberTiler", true),
+            restoreSize: KWin.readConfig("restoreSize", true),
             allowTransient: KWin.readConfig("allowTransient", false),
             allowModal: KWin.readConfig("allowModal", false),
             displayAs: KWin.readConfig("displayAs", 0),
-            tilerVisibility: KWin.readConfig("tilerVisibility", 0),
+            tilerVisibility: KWin.readConfig("tilerVisibility", 5),
             revealMargin: KWin.readConfig("revealMargin", 200),
+            // Smart visibility (tilerVisibility == 5)
+            smartHoldTime: KWin.readConfig("smartHoldTime", 200),
+            smartHoldRadius: KWin.readConfig("smartHoldRadius", 12),
+            smartHideSpeed: KWin.readConfig("smartHideSpeed", 1200),
+            smartHideDistance: KWin.readConfig("smartHideDistance", 140),
             windowVisibility: KWin.readConfig("windowVisibility", 0),
             theme: KWin.readConfig("theme", 0),
-            tileMargin: KWin.readConfig("tileMargin", 0),
+            tileMargin: KWin.readConfig("tileMargin", 8),
             screenMargin: KWin.readConfig("screenMargin", 0),
             useMouseCursorByDefault: KWin.readConfig("defaultInput", 0) == 0,
-            showOverlayTextHint: KWin.readConfig("showOverlayTextHint", true),
+            showOverlayTextHint: KWin.readConfig("showOverlayTextHint", false),
             overlay: convertOverlayLayout(KWin.readConfig("overlayLayout", defaultOverlayLayout), defaultOverlayLayout),
+            linkedResize: KWin.readConfig("linkedResize", true),
+            overlayAnchorTime: KWin.readConfig("overlayAnchorTime", 300),
             overlayScreenEdgeMargin: KWin.readConfig("overlayScreenEdgeMargin", 0),
-            overlayPollingRate: KWin.readConfig("overlayPollingRate", 100),
+            overlayPollingRate: KWin.readConfig("overlayPollingRate", 30),
             rememberAllLayouts: KWin.readConfig("rememberAllLayouts", false),
             showTargetTileHint: KWin.readConfig("showTargetTileHint", true),
-            showTextHint: KWin.readConfig("showTextHintv2", true),
-            gridTilerOpacity: Math.min(1, Math.max(0, (KWin.readConfig("gridTilerOpacity", 100) / 100))),
+            showTextHint: KWin.readConfig("showTextHintv2", false),
+            gridTilerOpacity: Math.min(1, Math.max(0, (KWin.readConfig("gridTilerOpacity", 94) / 100))),
             popupGridAt: KWin.readConfig("popupGridAt", 0),
             horizontalAlignment: KWin.readConfig("horizontalAlignment", 1),
             verticalAlignment: KWin.readConfig("verticalAlignment", 1),
-            gridColumns: useAutoTilerPreview ? 14 : KWin.readConfig("gridColumns", 3),
-            gridAllColumns: KWin.readConfig("gridAllColumns", 6),
-            gridSpacing: KWin.readConfig("gridSpacing", 10),
-            gridWidth: KWin.readConfig("gridWidth", 130),
-            gridHeight: KWin.readConfig("gridHeight", 70),
-            popupGridPollingRate: KWin.readConfig("popupGridPollingRate", 100),
-            virtualDesktopVisibility: KWin.readConfig("virtualDesktopVisibility", 0),
+            gridColumns: useAutoTilerPreview ? 14 : KWin.readConfig("gridColumns", 4),
+            gridAllColumns: KWin.readConfig("gridAllColumns", 8),
+            gridSpacing: KWin.readConfig("gridSpacing", 8),
+            gridWidth: KWin.readConfig("gridWidth", 84),
+            gridHeight: KWin.readConfig("gridHeight", 48),
+            popupGridPollingRate: KWin.readConfig("popupGridPollingRate", 30),
+            virtualDesktopVisibility: KWin.readConfig("virtualDesktopVisibility", 3),
             virtualDesktopDropAction: KWin.readConfig("virtualDesktopDropAction", 0),
             virtualDesktopHoverTime: KWin.readConfig("virtualDesktopHoverTime", 500),
             moveBackOnDrop: KWin.readConfig("moveBackOnDrop", false),
@@ -251,7 +261,7 @@ TOGGLE_AUTO_TILE_DESKTOP`;
             showPositionHintInPixels: KWin.readConfig("positionHintFormat", 0) == 0,
             showSizeHint: KWin.readConfig("showSizeHint", false),
             showSizeHintInPixels: KWin.readConfig("sizeHintFormat", 0) == 0,
-            toolBarEnabled: KWin.readConfig("toolBarEnabled", true),
+            toolBarEnabled: KWin.readConfig("toolBarEnabled", false),
             toolBarPosition: KWin.readConfig("toolBarPosition", 3),
             toolBarHoverTime: KWin.readConfig("toolBarHoverTime", 1000),
             toolBarItems: KWin.readConfig("toolBarItems", defaultToolBarItems)
@@ -299,18 +309,19 @@ TOGGLE_AUTO_TILE_DESKTOP`;
             showDropHint = true;
         }
 
-        for (let i = 0; i < popupGridLayouts.length; i++) {
-            if (popupGridLayouts[i].special == name) {
-                popupGridLayouts[i].tiles = tiles;
-                popupGridLayouts[i].showDropHint = showDropHint;
+        let update = (layouts) => {
+            let matching = layouts.filter((layout) => layout.special == name);
+            for (let layout of matching) {
+                layout.tiles = tiles;
+                layout.showDropHint = showDropHint;
             }
+            return matching.length > 0;
+        };
+        if (update(popupGridLayouts)) {
+            popupGridLayouts = [...popupGridLayouts];
         }
-
-        for (let i = 0; i < popupGridAllLayouts.length; i++) {
-            if (popupGridAllLayouts[i].special == name) {
-                popupGridAllLayouts[i].tiles = tiles;
-                popupGridAllLayouts[i].showDropHint = showDropHint;
-            }
+        if (update(popupGridAllLayouts)) {
+            popupGridAllLayouts = [...popupGridAllLayouts];
         }
     }
 
@@ -373,10 +384,10 @@ TOGGLE_AUTO_TILE_DESKTOP`;
             case 0:
                 break;
             case 1:
-                settings.showTilingSuggestions = true;
+                settings.snapAssist = true;
                 break;
             case 2:
-                settings.showTilingSuggestions = false;
+                settings.snapAssist = false;
                 break;
         }
     }
@@ -461,6 +472,43 @@ TOGGLE_AUTO_TILE_DESKTOP`;
             }
         }
         return convertedLayouts;
+    }
+
+    // Format: a "[SCREEN-NAME]" line followed by layout lines, repeated per screen
+    function convertScreenLayouts(text) {
+        let sections = {};
+        let current = null;
+        for (let line of text.split('\n')) {
+            let header = line.trim().match(/^\[(.+)\]$/);
+            if (header) {
+                current = header[1];
+                sections[current] = [];
+            } else if (current != null && line.trim().length > 0) {
+                sections[current].push(line);
+            }
+        }
+        let converted = {};
+        for (let name of Object.keys(sections)) {
+            let layouts = convertLayouts(sections[name].join('\n'), '');
+            if (layouts.length > 0) {
+                converted[name] = layouts;
+            }
+        }
+        return converted;
+    }
+
+    function useLayoutsForScreen(screen) {
+        if (useAutoTilerPreview) return;
+        let name = screenPopupGridLayouts[screen.name] ? screen.name : '';
+        if (name == activeLayoutSet) return;
+        activeLayoutSet = name;
+        popupGridLayouts = name ? screenPopupGridLayouts[name] : defaultPopupGridLayouts;
+        for (let i = 1; i <= 9; i++) {
+            updateCustomLayout(i);
+        }
+        autoTiler.layoutMapping = [];
+        autoTiler.updateLayoutMapping();
+        autoTiler.updateAutoTilersInPopupTiler();
     }
 
     function convertLayout(userLayout, isAutoTile = false, autoTileNumber = 0, tileTextMode = 0) {
@@ -685,21 +733,10 @@ TOGGLE_AUTO_TILE_DESKTOP`;
                                 if (wxh.length == 2) {
                                     let w = parseInt(wxh[0]);
                                     let h = parseInt(wxh[1]);
-                                    let width = Math.trunc(100 / w);
-                                    let height = Math.trunc(100 / h);
-                                    let widthModulo = 100 % w;
-                                    let heightModulo = 100 % h;
-
-                                    let yOffset = 0;
                                     for (let y = 0; y < h; y++) {
-                                        let xOffset = 0;
-                                        let currentYOffset = getExtraPercentage(heightModulo, y, h);
                                         for (let x = 0; x < w; x++) {
-                                            let currentXOffset = getExtraPercentage(widthModulo, x, w);
-                                            layout.tiles.push({x: x * width + xOffset, y: y * height + yOffset, w: width + currentXOffset, h: height + currentYOffset});
-                                            xOffset += currentXOffset;
+                                            layout.tiles.push({x: 100 * x / w, y: 100 * y / h, w: 100 / w, h: 100 / h});
                                         }
-                                        yOffset += currentYOffset;
                                     }
                                     isValid = w > 0 && h > 0;
                                 } else {
@@ -875,18 +912,6 @@ TOGGLE_AUTO_TILE_DESKTOP`;
         return null;
     }
 
-    function getExtraPercentage(extraPercentage, index, count) {
-        if (extraPercentage == 0) return 0;
-        if (extraPercentage >= count) return 1; // This should not even be possible just a fallback
-
-        let isEven = count % 2 == 0;
-        let isExtraEven = extraPercentage % 2 == 0;
-        let areBothSame = isEven == isExtraEven;
-
-        let startIndex = Math.trunc((count - extraPercentage) / 2);
-        return index >= startIndex && index < startIndex + extraPercentage;
-    }
-
     function getCursorPosition() {
         return useMouseCursor ? Workspace.cursorPos : windowCursor;
     }
@@ -921,6 +946,7 @@ TOGGLE_AUTO_TILE_DESKTOP`;
         client.interactiveMoveResizeFinished.connect(onInteractiveMoveResizeFinished);
         client.maximizedAboutToChange.connect(onWindowMaximizedAboutToChange);
         client.desktopsChanged.connect(onWindowDesktopsChanged);
+        client.tileChanged.connect(onTileChanged);
 
         allConnections.push(disconnectAll);
 
@@ -943,6 +969,9 @@ TOGGLE_AUTO_TILE_DESKTOP`;
                 }
                 if (client.desktopsChanged) {
                     client.desktopsChanged.disconnect(onWindowDesktopsChanged);
+                }
+                if (client.tileChanged) {
+                    client.tileChanged.disconnect(onTileChanged);
                 }
                 let indexOf = allConnections.indexOf(disconnectAll);
                 if (indexOf != -1) {
@@ -991,6 +1020,12 @@ TOGGLE_AUTO_TILE_DESKTOP`;
             autoTiler.windowMaximizedAboutToChange(client, mode);
         }
 
+        function onTileChanged() {
+            if (windowSuggestions.placing || !client.tile || client != Workspace.activeWindow) return;
+            nativeSnapTimer.client = client;
+            nativeSnapTimer.restart();
+        }
+
         function onWindowDesktopsChanged() {
             removeEmptyVirtualDesktops();
         }
@@ -1009,6 +1044,8 @@ TOGGLE_AUTO_TILE_DESKTOP`;
         }
 
         function onClosed() {
+            resizeLink = null;
+            delete tiledWindows[String(client.internalId)];
             if (currentlyMovedWindow == client) {
                 doCleanup();
             }
@@ -1020,7 +1057,9 @@ TOGGLE_AUTO_TILE_DESKTOP`;
 
         function onInteractiveMoveResizeStarted() {
             currentlyMovedWindow = client;
+            resizeLink = null;
             if (client.move) {
+                delete tiledWindows[String(client.internalId)];
                 if (!useMouseCursor) {
                     windowCursor = Qt.point(client.x + client.width / 2, client.y);
                 }
@@ -1039,6 +1078,7 @@ TOGGLE_AUTO_TILE_DESKTOP`;
                 }
             } else if (client.resize) {
                 resizing = true;
+                beginLinkedResize(client);
                 if (client.mt_originalSize) {
                     delete client.mt_originalSize;
                 }
@@ -1064,6 +1104,9 @@ TOGGLE_AUTO_TILE_DESKTOP`;
         }
 
         function onInteractiveMoveResizeFinished() {
+            if (resizeLink != null) {
+                resizeLink.settleUntil = Date.now() + 300;
+            }
             if (moving && !useMouseCursor) {
                 windowCursor = Qt.point(client.x + client.width / 2, client.y);
             }
@@ -1233,19 +1276,19 @@ TOGGLE_AUTO_TILE_DESKTOP`;
                                     geometry = getFillGeometry(client, geometry.specialMode == 0);
                                     if (geometry != null) {
                                         addMargins(geometry, true, true, true, true);
-                                        moveAndResizeWindow(client, geometry);
+                                        tileWindow(client, geometry);
                                     }
                                     break;
                                 case 'SPECIAL_SPLIT_VERTICAL':
                                     geometry = splitAndMoveSplitted(client, true, geometry.specialMode == 0);
                                     if (geometry != null) {
-                                        moveAndResizeWindow(client, geometry);
+                                        tileWindow(client, geometry);
                                     }
                                     break;
                                 case 'SPECIAL_SPLIT_HORIZONTAL':
                                     geometry = splitAndMoveSplitted(client, false, geometry.specialMode == 0);
                                     if (geometry != null) {
-                                        moveAndResizeWindow(client, geometry);
+                                        tileWindow(client, geometry);
                                     }
                                     break;
                                 case 'SPECIAL_NO_TITLEBAR_AND_FRAME':
@@ -1320,14 +1363,24 @@ TOGGLE_AUTO_TILE_DESKTOP`;
                                         if (!geometry.noMargins) {
                                             addMargins(geometry, true, true, true, true);
                                         }
-                                        moveAndResizeWindow(client, geometry);
+                                        tileWindow(client, geometry);
                                     }
                                     break;
                                 default:
+                                    let areas = [];
+                                    if (settings.snapAssist && !centerInTile) {
+                                        let area = Workspace.clientArea(KWin.FullScreenArea, Workspace.activeScreen, Workspace.currentDesktop);
+                                        if (geometry.layoutIndex !== undefined) {
+                                            let layouts = geometry.defaultLayouts ? popupGridLayouts : popupGridAllLayouts;
+                                            areas = windowSuggestions.layoutAreas(layouts[geometry.layoutIndex].tiles, geometry.tileIndex, area);
+                                        } else {
+                                            areas = windowSuggestions.remainingAreas(geometry, area, false);
+                                        }
+                                    }
                                     addMargins(geometry, true, true, true, true);
-                                    moveAndResizeWindow(client, geometry);
-                                    if (settings.showTilingSuggestions && geometry.defaultLayouts !== undefined) {
-                                        windowSuggestions.showSuggestions(client, Workspace.activeScreen, Workspace.currentDesktop, Workspace.currentActivity, geometry.defaultLayouts, geometry.layoutIndex, geometry.tileIndex);
+                                    tileWindow(client, geometry);
+                                    if (areas.length > 0) {
+                                        windowSuggestions.suggest(client, Workspace.activeScreen, areas);
                                     }
                                     setDefaultSuggestionsVisibility();
                                     break;
@@ -1386,9 +1439,9 @@ TOGGLE_AUTO_TILE_DESKTOP`;
         }
     }
 
-    function addMargins(geometry, left, right, top, bottom) {
+    function addMargins(geometry, left, right, top, bottom, area = undefined) {
         if (config.tileMargin > 0 || config.screenMargin != 0) {
-            let clientArea = Workspace.clientArea(KWin.FullScreenArea, Workspace.activeScreen, Workspace.currentDesktop);
+            let clientArea = area ?? Workspace.clientArea(KWin.FullScreenArea, Workspace.activeScreen, Workspace.currentDesktop);
             if (left) {
                 let isEdge = Math.abs(geometry.x - clientArea.left) < 0.1;
                 geometry.x += isEdge ? config.tileMargin + config.screenMargin : config.tileMarginLeftTop;
@@ -1444,7 +1497,7 @@ TOGGLE_AUTO_TILE_DESKTOP`;
                 if (!window.mt_originalSize) {
                     window.mt_originalSize = {x: window.x, y: window.y, width: window.width, height: window.height};
                 }
-                moveAndResizeWindow(window, leftOrTop ? geometrySecond : geometryFirst);
+                tileWindow(window, leftOrTop ? geometrySecond : geometryFirst);
             }
 
             return leftOrTop ? geometryFirst : geometrySecond;
@@ -1644,6 +1697,220 @@ TOGGLE_AUTO_TILE_DESKTOP`;
         return true;
     }
 
+    // Smart visibility: the tiler appears where the pointer rests while dragging,
+    // and gets out of the way when the window is moved quickly or far from it.
+    Timer {
+        id: motionTracker
+
+        property real lastX: 0
+        property real lastY: 0
+        property real lastTime: 0
+        property real speed: 0
+        property real restX: 0
+        property real restY: 0
+        property real restTime: 0
+
+        interval: 16
+        repeat: true
+        running: root.moving && config.tilerVisibility == 5 && currentTiler.visible
+
+        function reset() {
+            let pos = getCursorPosition();
+            lastX = restX = pos.x;
+            lastY = restY = pos.y;
+            lastTime = restTime = Date.now();
+            speed = 0;
+        }
+
+        onTriggered: {
+            let pos = getCursorPosition();
+            let now = Date.now();
+            let elapsed = Math.max(1, now - lastTime);
+            speed = speed * 0.5 + Math.hypot(pos.x - lastX, pos.y - lastY) / elapsed * 1000 * 0.5;
+            lastX = pos.x;
+            lastY = pos.y;
+            lastTime = now;
+
+            if (Math.hypot(pos.x - restX, pos.y - restY) > config.smartHoldRadius) {
+                restX = pos.x;
+                restY = pos.y;
+                restTime = now;
+            }
+
+            if (!currentTiler.smartRevealed) {
+                if (now - restTime >= config.smartHoldTime) {
+                    currentTiler.smartReveal();
+                }
+            } else {
+                if (currentTiler == overlayTiler && now - restTime >= config.overlayAnchorTime) {
+                    overlayTiler.smartRest(pos.x, pos.y);
+                }
+                let distance = currentTiler.smartDistance(pos.x, pos.y);
+                if (distance > config.smartHideDistance || distance > 0 && speed > config.smartHideSpeed) {
+                    currentTiler.smartHide();
+                    restX = pos.x;
+                    restY = pos.y;
+                    restTime = now;
+                }
+            }
+        }
+    }
+
+    function previewGeometry(x, y, width, height, area) {
+        let geometry = {x: area.x + x, y: area.y + y, width: width, height: height};
+        if (!centerInTile) {
+            addMargins(geometry, true, true, true, true, area);
+        }
+        geometry.x -= area.x;
+        geometry.y -= area.y;
+        return geometry;
+    }
+
+    function isTiled(window) {
+        return tiledWindows[String(window.internalId)] == true;
+    }
+
+    // Snap assist for KWin's own edge and keyboard snapping
+    Timer {
+        id: nativeSnapTimer
+
+        property var client: null
+
+        interval: 120
+        onTriggered: {
+            let window = client;
+            client = null;
+            if (!window || window.deleted || !settings.snapAssist || moving || resizing) return;
+            if (window != Workspace.activeWindow || !window.tile || window.maximizeMode != 0 || !isValidWindow(window)) return;
+            let area = Workspace.clientArea(KWin.MaximizeArea, window.output, Workspace.currentDesktop);
+            let tile = window.tile.absoluteGeometry;
+            // Only halves and quarters, custom KWin tiles have no predictable counterpart
+            if (![tile.width / area.width, tile.height / area.height].every((part) => part > 0.97 || part > 0.25 && part < 0.75)) return;
+            windowSuggestions.suggest(window, window.output, windowSuggestions.remainingAreas(tile, area, true));
+        }
+    }
+
+    function tileWindow(window, geometry) {
+        // Round the edges rather than the size, so that gaps stay even
+        let left = Math.round(geometry.x);
+        let top = Math.round(geometry.y);
+        geometry = {x: left, y: top, width: Math.round(geometry.x + geometry.width) - left, height: Math.round(geometry.y + geometry.height) - top};
+        if (moveAndResizeWindow(window, geometry)) {
+            tiledWindows[String(window.internalId)] = true;
+        }
+    }
+
+    // Linked resizing: tiled windows that share the edge being dragged follow it
+    function beginLinkedResize(client) {
+        resizeLink = null;
+        if (!config.linkedResize || client.mt_auto || !tiledWindows[String(client.internalId)]) return;
+
+        let box = (w) => ({window: w, left: w.x, top: w.y, right: w.x + w.width, bottom: w.y + w.height});
+        let start = box(client);
+        let boxes = [start];
+        for (let w of Workspace.stackingOrder) {
+            if (w.internalId != client.internalId && tiledWindows[String(w.internalId)] && isValidWindow(w) && !w.mt_auto && w.resizeable && !w.minimized && !w.fullScreen && w.maximizeMode == 0
+                    && w.output.name == client.output.name
+                    && (w.onAllDesktops || w.desktops.includes(Workspace.currentDesktop))
+                    && (w.activities.length == 0 || w.activities.includes(Workspace.currentActivity))) {
+                boxes.push(box(w));
+            }
+        }
+
+        let overlaps = (a, b, vertical) => vertical
+            ? Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 10
+            : Math.min(a.right, b.right) - Math.max(a.left, b.left) > 10;
+        // Allow some slack for windows that only resize in steps, such as terminals
+        let touches = (first, second, vertical) => {
+            let gap = vertical ? second.left - first.right : second.top - first.bottom;
+            return gap >= -4 && gap <= config.tileMargin + 24 && overlaps(first, second, vertical);
+        };
+
+        let edges = [];
+        for (let edge of ['left', 'right', 'top', 'bottom']) {
+            let vertical = edge == 'left' || edge == 'right';
+            let clientIsFirst = edge == 'right' || edge == 'bottom';
+            let first = clientIsFirst ? [start] : [];
+            let second = clientIsFirst ? [] : [start];
+            let changed = true;
+            while (changed) {
+                changed = false;
+                for (let b of boxes) {
+                    if (!second.includes(b) && first.some((f) => f != b && touches(f, b, vertical))) {
+                        second.push(b);
+                        changed = true;
+                    }
+                    if (!first.includes(b) && second.some((s) => s != b && touches(b, s, vertical))) {
+                        first.push(b);
+                        changed = true;
+                    }
+                }
+            }
+            if (first.length > 0 && second.length > 0) {
+                edges.push({edge: edge, vertical: vertical, first: first, second: second});
+            }
+        }
+        if (edges.length > 0) {
+            resizeLink = {client: client, start: start, edges: edges, settleUntil: 0};
+        }
+    }
+
+    function applyLinkedResize() {
+        if (resizeLink == null) return;
+        let client = resizeLink.client;
+        let now = {left: client.x, top: client.y, right: client.x + client.width, bottom: client.y + client.height};
+        let targets = new Map();
+        let target = (b) => {
+            if (!targets.has(b)) {
+                targets.set(b, {left: b.left, top: b.top, right: b.right, bottom: b.bottom});
+            }
+            return targets.get(b);
+        };
+
+        for (let link of resizeLink.edges) {
+            let delta = now[link.edge] - resizeLink.start[link.edge];
+            for (let b of link.first) {
+                if (b.window == client) continue;
+                let t = target(b);
+                if (link.vertical) {
+                    t.right = Math.max(b.right + delta, b.left + Math.max(b.window.minSize.width, 80));
+                } else {
+                    t.bottom = Math.max(b.bottom + delta, b.top + Math.max(b.window.minSize.height, 60));
+                }
+            }
+            for (let b of link.second) {
+                if (b.window == client) continue;
+                let t = target(b);
+                if (link.vertical) {
+                    t.left = Math.min(b.left + delta, b.right - Math.max(b.window.minSize.width, 80));
+                } else {
+                    t.top = Math.min(b.top + delta, b.bottom - Math.max(b.window.minSize.height, 60));
+                }
+            }
+        }
+
+        targets.forEach((t, b) => {
+            let key = [t.left, t.top, t.right, t.bottom].join();
+            if (b.applied != key) {
+                b.applied = key;
+                b.window.frameGeometry = Qt.rect(t.left, t.top, t.right - t.left, t.bottom - t.top);
+            }
+        });
+    }
+
+    Timer {
+        interval: 33
+        repeat: true
+        running: resizeLink != null
+        onTriggered: {
+            applyLinkedResize();
+            // Keep following briefly after release, as clients confirm their final size late
+            if (resizeLink.settleUntil > 0 && Date.now() > resizeLink.settleUntil) {
+                resizeLink = null;
+            }
+        }
+    }
+
     function updateWindowVisibility() {
         if (currentlyMovedWindow == null) return;
         if (!currentTiler.visible || (currentTiler.opacity != 1 && config.tilerVisibility == 1)) {
@@ -1662,7 +1929,7 @@ TOGGLE_AUTO_TILE_DESKTOP`;
                                 currentlyMovedWindow.opacity = 1;
                             }
                         } else {
-                            currentlyMovedWindow.opacity = 0;
+                            currentlyMovedWindow.opacity = overlayTiler.revealed ? 0 : 1;
                         }
                     }
                     break;
@@ -1674,7 +1941,7 @@ TOGGLE_AUTO_TILE_DESKTOP`;
                             currentlyMovedWindow.opacity = 1;
                         }
                     } else {
-                        currentlyMovedWindow.opacity = 0;
+                        currentlyMovedWindow.opacity = overlayTiler.revealed ? 0 : 1;
                     }
                     break;
             }
@@ -1930,7 +2197,7 @@ TOGGLE_AUTO_TILE_DESKTOP`;
     Settings {
         // Saved in default settings file ~/.config/kde.org/kwin.conf
         id: settings
-        property bool showTilingSuggestions: true
+        property bool snapAssist: true
         property bool autoTilingBlockedCrossSession: false
         property int autoTilingBlockedMode: 0
         property string autoTilingIds: "{}"
@@ -2063,7 +2330,9 @@ TOGGLE_AUTO_TILE_DESKTOP`;
         onActivated: {
             log('Toggle Visibility triggered!');
             if (moving) {
-                if (currentTiler.visible) {
+                if (currentTiler.visible && !currentTiler.revealed) {
+                    currentTiler.smartReveal();
+                } else if (currentTiler.visible) {
                     hideTiler();
                 } else {
                     showTiler(false, true);
@@ -2085,6 +2354,8 @@ TOGGLE_AUTO_TILE_DESKTOP`;
         let show = force || config.tilerVisibility != 2;
         if (show) {
             currentTiler.reset();
+            currentTiler.smartRevealed = force;
+            motionTracker.reset();
             if (!config.rememberAllLayouts && currentTiler == popupTiler) {
                 currentTiler.resetShowAll();
             }
@@ -2121,9 +2392,13 @@ TOGGLE_AUTO_TILE_DESKTOP`;
         sequence: "Ctrl+Space"
         onActivated: {
             log('Show All/Toggle Span triggered!');
-            if (overlayTiler.visible) {
+            if (overlayTiler.visible && config.tilerVisibility == 5) {
+                overlayTiler.smartReveal();
+                overlayTiler.startSpanHere();
+            } else if (overlayTiler.visible) {
                 overlayTiler.toggleSpan();
             } else if (popupTiler.visible) {
+                popupTiler.smartReveal();
                 popupTiler.toggleShowAll();
             }
         }
@@ -2225,10 +2500,10 @@ TOGGLE_AUTO_TILE_DESKTOP`;
         sequence: "Meta+Ctrl+S"
         onActivated: {
             log('Toggle Tiling Suggestions triggered!');
-            settings.showTilingSuggestions = !settings.showTilingSuggestions;
+            settings.snapAssist = !settings.snapAssist;
 
-            if (!settings.showTilingSuggestions && windowSuggestions.visible) {
-                windowSuggestions.visible = false;
+            if (!settings.snapAssist && windowSuggestions.visible) {
+                windowSuggestions.hide();
                 setDefaultSuggestionsVisibility();
             } else if (popupTiler.visible) {
                 popupTiler.updateHintContent();

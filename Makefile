@@ -1,4 +1,4 @@
-SCRIPT_NAME := mousetiler
+SCRIPT_NAME := mousetiler-smart
 PKGFILE := $(SCRIPT_NAME).kwinscript
 SRC_DIR := src
 SESSION_WIDTH := 1920
@@ -17,7 +17,8 @@ build: $(PKGFILE)
 
 $(PKGFILE): $(shell find $(SRC_DIR) -type f)
 	@echo "Packaging $(SRC_DIR) into $(PKGFILE)..."
-	@zip -rq $(PKGFILE) $(SRC_DIR)
+	@rm -f $(PKGFILE)
+	@cd $(SRC_DIR) && zip -rq ../$(PKGFILE) .
 
 install: build
 	@echo "Installing $(PKGFILE)..."
