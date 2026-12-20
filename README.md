@@ -10,7 +10,7 @@ This is a modified version of [Mouse Tiler](https://github.com/rxappdev/MouseTil
 
 * **Smart popup**: opens where you pause, hides on fast moves, and previews where the window will land.
 * **Overlay areas**: pause in a cell to set one corner, sweep to the opposite corner and drop.
-* **Snap assist**: after a window is snapped, other windows are offered for the space that is left, for 3.5 seconds by default. Also works with KWin's own edge and keyboard snapping.
+* **Snap assist**: after a window is snapped, other windows are offered for the space that is left, for 5 seconds by default. Also works with KWin's own edge and keyboard snapping.
 * **Linked resizing**: windows snapped next to each other share their edge.
 * **Layouts per screen**: give each monitor its own set.
 * **Exact fractions**: thirds are real thirds, with even gaps.

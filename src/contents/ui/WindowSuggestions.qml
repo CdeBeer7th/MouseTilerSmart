@@ -56,7 +56,7 @@ PlasmaCore.Dialog {
         excludeOtherActivities = !KWin.readConfig("suggestOtherActivities", false);
         excludeAutoTiled = !KWin.readConfig("suggestAutoTiled", false);
         excludeMinimized = !KWin.readConfig("suggestMinimized", true);
-        duration = Math.max(0.5, KWin.readConfig("snapAssistTime", 3.5)) * 1000;
+        duration = Math.max(0.5, KWin.readConfig("snapAssistTime", 5)) * 1000;
     }
 
     function hide() {

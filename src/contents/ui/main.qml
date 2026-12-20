@@ -168,7 +168,11 @@ SPECIAL_CUSTOM_9`;
 0,0,25,100+25,0,50,100+75,0,25,100;Centre stage
 0,0,50,100+50,0,50,50+50,50,50,50;Main and stack
 2x2;Quarters
-1x1+15,8,70,84;Full or focus`;
+1x1+15,8,70,84;Full or focus
+4x1;Four columns
+0,0,1/6,100+1/6,0,1/3,100+1/2,0,1/3,100+5/6,0,1/6,100;Four columns, wide middle
+1x3;Three rows
+1x4;Four rows`;
         const defaultToolBarItems = `CANCEL_MOVE
 TOGGLE_SUGGESTIONS
 TOGGLE_CENTER_IN_TILE
