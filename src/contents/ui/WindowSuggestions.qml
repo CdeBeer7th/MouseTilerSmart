@@ -4,8 +4,8 @@ import org.kde.plasma.core as PlasmaCore
 import org.kde.kirigami as Kirigami
 
 // Snap assist: after a window is snapped, a small picker appears in the space that is left
-// and offers the other windows for a few seconds. It only covers its own card, so everything
-// around it stays usable, and it goes away by itself.
+// and offers the other windows for a few seconds. It covers only that space, so the rest of the
+// screen stays usable. Clicking anything but a window cancels it, and it goes away by itself.
 PlasmaCore.Dialog {
     id: windowSuggestions
 
@@ -29,7 +29,6 @@ PlasmaCore.Dialog {
     property bool pointerMoved: false
     property var pointerStart: Qt.point(0, 0)
 
-    readonly property int shadowMargin: 28
     readonly property int padding: 12
     readonly property int headerHeight: 30
     readonly property int cellWidth: 188
@@ -40,10 +39,10 @@ PlasmaCore.Dialog {
     readonly property int cardWidth: columns * cellWidth + padding * 2
     readonly property int cardHeight: rows * cellHeight + headerHeight + padding * 2
 
-    width: cardWidth + shadowMargin * 2
-    height: cardHeight + shadowMargin * 2
-    x: Math.round(target.x + (target.width - width) / 2)
-    y: Math.round(target.y + (target.height - height) / 2)
+    width: target.width
+    height: target.height
+    x: target.x
+    y: target.y
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus | Qt.BypassWindowManagerHint
     visible: false
     backgroundHints: PlasmaCore.Types.NoBackground
@@ -226,6 +225,13 @@ PlasmaCore.Dialog {
         }
     }
 
+    // The user went on with another window
+    function windowActivated(window) {
+        if (visible && !placing && window && window != snappedWindow) {
+            hide();
+        }
+    }
+
     function windowClosed(window) {
         if (!visible) return;
         if (window == snappedWindow) {
@@ -249,35 +255,24 @@ PlasmaCore.Dialog {
             id: colors
         }
 
-        // Outline of the area that a chosen window will fill. Never takes input.
-        PlasmaCore.Dialog {
-            property bool outputOnly: true
+        // Outline of the area that a chosen window will fill
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 8
+            radius: 14
+            color: Qt.alpha(colors.accentColor, windowSuggestions.hovered ? 0.14 : 0.07)
+            border.color: Qt.alpha(colors.accentColor, windowSuggestions.hovered ? 0.9 : 0.5)
+            border.width: 2
 
-            x: windowSuggestions.target.x
-            y: windowSuggestions.target.y
-            width: windowSuggestions.target.width
-            height: windowSuggestions.target.height
-            visible: windowSuggestions.visible
-            flags: Qt.BypassWindowManagerHint | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
-            backgroundHints: PlasmaCore.Types.NoBackground
-            location: PlasmaCore.Types.Desktop
+            Behavior on color { ColorAnimation { duration: Kirigami.Units.shortDuration } }
+            Behavior on border.color { ColorAnimation { duration: Kirigami.Units.shortDuration } }
+        }
 
-            Item {
-                width: windowSuggestions.target.width
-                height: windowSuggestions.target.height
-
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: 8
-                    radius: 14
-                    color: Qt.alpha(colors.accentColor, windowSuggestions.hovered ? 0.14 : 0.07)
-                    border.color: Qt.alpha(colors.accentColor, windowSuggestions.hovered ? 0.9 : 0.5)
-                    border.width: 2
-
-                    Behavior on color { ColorAnimation { duration: Kirigami.Units.shortDuration } }
-                    Behavior on border.color { ColorAnimation { duration: Kirigami.Units.shortDuration } }
-                }
-            }
+        // Everything that is not a window or the cross cancels
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.AllButtons
+            onClicked: windowSuggestions.hide()
         }
 
         Timer {
@@ -294,8 +289,8 @@ PlasmaCore.Dialog {
                 if (!pointerMoved && Math.hypot(pos.x - pointerStart.x, pos.y - pointerStart.y) > 8) {
                     pointerMoved = true;
                 }
-                let left = windowSuggestions.x + shadowMargin;
-                let top = windowSuggestions.y + shadowMargin;
+                let left = windowSuggestions.x + card.x;
+                let top = windowSuggestions.y + card.y;
                 let over = pointerMoved && pos.x >= left && pos.x <= left + cardWidth && pos.y >= top && pos.y <= top + cardHeight;
                 if (hovered && !over) {
                     elapsed = Math.min(elapsed, duration / 2);
@@ -312,8 +307,8 @@ PlasmaCore.Dialog {
 
         Kirigami.ShadowedRectangle {
             id: card
-            x: shadowMargin
-            y: shadowMargin
+            x: Math.round((parent.width - width) / 2)
+            y: Math.round((parent.height - height) / 2)
             width: cardWidth
             height: cardHeight
             color: Qt.alpha(colors.surfaceColor, 0.96)
@@ -342,10 +337,10 @@ PlasmaCore.Dialog {
             Rectangle {
                 id: closeButton
                 anchors.right: parent.right
-                anchors.rightMargin: padding
-                y: padding
-                width: headerHeight - 8
-                height: headerHeight - 8
+                anchors.rightMargin: 8
+                y: 8
+                width: 30
+                height: 30
                 radius: height / 2
                 color: closeHover.hovered ? colors.tileSiblingColor : "transparent"
 
@@ -353,12 +348,12 @@ PlasmaCore.Dialog {
                     anchors.centerIn: parent
                     text: "✕"
                     color: colors.textColor
-                    font.pixelSize: 11
+                    font.pixelSize: 13
                 }
                 HoverHandler { id: closeHover }
                 TapHandler {
                     gesturePolicy: TapHandler.ReleaseWithinBounds
-                    onTapped: hide()
+                    onTapped: windowSuggestions.hide()
                 }
             }
 

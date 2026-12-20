@@ -13,7 +13,7 @@
         "Description": "Hold a window to snap it: a motion-aware tiling popup, span overlay, snap assist and linked resizing",
         "Icon": "preferences-desktop-virtual",
         "Id": "mousetiler-smart",
-        "Version": "1.0.2",
+        "Version": "1.0.3",
         "License": "GPLv3",
         "Website": "https://github.com/CdeBeer7th/MouseTilerSmart"
     },

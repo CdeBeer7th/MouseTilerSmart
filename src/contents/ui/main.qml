@@ -2232,6 +2232,7 @@ TOGGLE_AUTO_TILE_DESKTOP`;
 
         function onWindowActivated(window) {
             autoTiler.windowActivated(window);
+            windowSuggestions.windowActivated(window);
         }
     }
 
