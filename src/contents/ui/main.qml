@@ -165,14 +165,11 @@ SPECIAL_CUSTOM_9`;
 0,0,2/3,100+2/3,0,1/3,100;Wide left
 0,0,1/3,100+1/3,0,2/3,100;Wide right
 3x1;Thirds
+4x1;Fourths
 0,0,25,100+25,0,50,100+75,0,25,100;Centre stage
 0,0,50,100+50,0,50,50+50,50,50,50;Main and stack
 2x2;Quarters
-1x1+15,8,70,84;Full or focus
-4x1;Four columns
-0,0,1/6,100+1/6,0,1/3,100+1/2,0,1/3,100+5/6,0,1/6,100;Four columns, wide middle
-1x3;Three rows
-1x4;Four rows`;
+1x1+15,8,70,84;Full or focus`;
         const defaultToolBarItems = `CANCEL_MOVE
 TOGGLE_SUGGESTIONS
 TOGGLE_CENTER_IN_TILE
@@ -232,7 +229,7 @@ TOGGLE_AUTO_TILE_DESKTOP`;
             popupGridAt: KWin.readConfig("popupGridAt", 0),
             horizontalAlignment: KWin.readConfig("horizontalAlignment", 1),
             verticalAlignment: KWin.readConfig("verticalAlignment", 1),
-            gridColumns: useAutoTilerPreview ? 14 : KWin.readConfig("gridColumns", 4),
+            gridColumns: useAutoTilerPreview ? 14 : KWin.readConfig("gridColumns", 5),
             gridAllColumns: KWin.readConfig("gridAllColumns", 8),
             gridSpacing: KWin.readConfig("gridSpacing", 8),
             gridWidth: KWin.readConfig("gridWidth", 84),
